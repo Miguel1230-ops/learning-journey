@@ -1,5 +1,8 @@
+-- S1-BUG01 v1, S1-BUG02 v1, S1-BUG03 v1, S1-BUG04 v1, S1-BUG08 v1
+-- S15-FIX01 v1, S15-FIX02 v1, S15-FIX04 v1
 -- Segunda prueba de Cazadores de Ecos: una expedición individual con botín.
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Hallazgos = require(script.Parent.Hallazgos)
 local azar = Random.new()
@@ -11,6 +14,7 @@ local nucleo = eco.Nucleo
 local pedestal = isla.Pedestal
 local escalera = isla.EscaleraSecreta
 local semilla = isla.Jardin.Semilla
+local ecoOrigen = eco:GetPivot()
 local plantillaEco = eco:Clone()
 local VERDE = Color3.fromRGB(122, 255, 219)
 local ORO = Color3.fromRGB(255, 219, 140)
@@ -18,22 +22,82 @@ local LILA = Color3.fromRGB(193, 169, 255)
 local SUAVE = Color3.fromRGB(218, 229, 241)
 local BLANCO = Color3.fromRGB(255, 251, 236)
 local TONO_PIEDRA = Color3.fromRGB(77, 92, 125)
-local AURORA = Hallazgos.variedades[#Hallazgos.variedades]
+local AURORA = Hallazgos.ecoAurora
 local ORIGEN = Vector3.new(22.5, 20.5, -4)
+
+local function nuevoEstadoSesion()
+	return {
+		etapa = "Encuentro",
+		quieto = 0,
+		energia = 0,
+		coleccion = {},
+		cantidad = 0,
+		repeticion = 0,
+		mejorIndice = 0,
+		conMarca = false,
+		tienePuente = false,
+		tieneMirador = false,
+		balizaRecogida = false,
+	}
+end
+
+local sesionId = 0
+local tweensActivos = {}
+local resetearSesion -- forward declaration (S15-FIX04)
+
+-- Atributo de QA, no producción (S15-FIX01/FIX02): solo activo en Studio.
+local function factorTiempoQA()
+	if not RunService:IsStudio() then
+		return 1
+	end
+	local v = script:GetAttribute("QA_EscalaTiempo")
+	if type(v) == "number" and v > 0 and v < math.huge then
+		return v
+	end
+	return 1
+end
+
+local function registrarAnimacion(tween, limpiar)
+	local entrada = { tween = tween, sesion = sesionId, limpiar = limpiar }
+	table.insert(tweensActivos, entrada)
+	tween.Completed:Once(function()
+		local idx = table.find(tweensActivos, entrada)
+		if idx then
+			table.remove(tweensActivos, idx)
+		end
+		if entrada.limpiar then
+			entrada.limpiar()
+		end
+	end)
+	return entrada
+end
+
+local function cancelarAnimaciones()
+	local copia = table.clone(tweensActivos)
+	table.clear(tweensActivos)
+	for _, entrada in ipairs(copia) do
+		entrada.tween:Cancel()
+		if entrada.limpiar then
+			entrada.limpiar()
+		end
+	end
+end
 
 local jugador
 local panel
-local etapa = "Encuentro"
-local quieto = 0
-local energia = 0
-local coleccion = {}
-local cantidad = 0
-local repeticion = 0
-local mejorIndice = 0
-local conMarca = false
-local tienePuente = false
-local tieneMirador = false
-local balizaRecogida = false
+local guiTitular
+local estadoInicial = nuevoEstadoSesion()
+local etapa = estadoInicial.etapa
+local quieto = estadoInicial.quieto
+local energia = estadoInicial.energia
+local coleccion = estadoInicial.coleccion
+local cantidad = estadoInicial.cantidad
+local repeticion = estadoInicial.repeticion
+local mejorIndice = estadoInicial.mejorIndice
+local conMarca = estadoInicial.conMarca
+local tienePuente = estadoInicial.tienePuente
+local tieneMirador = estadoInicial.tieneMirador
+local balizaRecogida = estadoInicial.balizaRecogida
 local companero
 
 local objetos = Instance.new("Folder")
@@ -119,7 +183,7 @@ local function actualizarProgreso()
 	end
 	local mejor = Hallazgos.variedades[mejorIndice]
 	panel.progreso.Text = ("%d energía  ·  Colección %d/%d%s"):format(
-		energia, cantidad, #Hallazgos.variedades, if mejor then "  ·  " .. Hallazgos.formatoBono(mejor.bono) else ""
+		energia, cantidad, #Hallazgos.variedades, if mejor and mejor.bono > 1 then "  ·  " .. Hallazgos.formatoBono(mejor.bono) else ""
 	)
 	jugador:SetAttribute("Energia", energia)
 	jugador:SetAttribute("Coleccion", cantidad)
@@ -132,15 +196,24 @@ local function actualizarProgreso()
 end
 
 local function prepararJugador(nuevo)
-	if jugador then
+	if jugador and jugador.Parent == Players then
+		if nuevo ~= jugador then
+			nuevo:SetAttribute("ModoBotin", "Observador")
+			warn(("[Expedicion] %s entró como Observador (titular actual: %s)."):format(nuevo.Name, jugador.Name))
+		end
 		return
 	end
+	if jugador and jugador.Parent ~= Players then
+		resetearSesion()
+	end
 	jugador = nuevo
+	nuevo:SetAttribute("ModoBotin", "Titular")
 	local playerGui = nuevo:WaitForChild("PlayerGui", 10)
 	if not playerGui or jugador ~= nuevo then
 		return
 	end
 	local gui = Instance.new("ScreenGui")
+	guiTitular = gui
 	gui.Name = "ExpedicionBotin"
 	gui.ResetOnSpawn = false
 	gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
@@ -197,20 +270,33 @@ end
 local function moverEco(destino, segundos)
 	local trayecto = Instance.new("CFrameValue")
 	trayecto.Value = eco:GetPivot()
-	local conexion = trayecto.Changed:Connect(function(posicion)
-		eco:PivotTo(posicion)
+	local sesionAnim = sesionId
+	local conexion
+	conexion = trayecto.Changed:Connect(function(posicion)
+		if sesionId == sesionAnim then
+			eco:PivotTo(posicion)
+		end
 	end)
-	local movimiento = TweenService:Create(trayecto, TweenInfo.new(segundos, Enum.EasingStyle.Sine), { Value = destino })
-	movimiento.Completed:Once(function()
-		conexion:Disconnect()
-		trayecto:Destroy()
+	local movimiento = TweenService:Create(trayecto, TweenInfo.new(segundos * factorTiempoQA(), Enum.EasingStyle.Sine), { Value = destino })
+	local anim = registrarAnimacion(movimiento, function()
+		if conexion then
+			conexion:Disconnect()
+			conexion = nil
+		end
+		if trayecto.Parent or trayecto then
+			trayecto:Destroy()
+		end
 	end)
 	movimiento:Play()
+	return anim
 end
 
 local function aparecer(parte)
 	parte.CanCollide = true
-	TweenService:Create(parte, TweenInfo.new(0.38), { Transparency = 0 }):Play()
+	local tween = TweenService:Create(parte, TweenInfo.new(0.38 * factorTiempoQA()), { Transparency = 0 })
+	local anim = registrarAnimacion(tween)
+	tween:Play()
+	return anim
 end
 
 -- El desvío pide dos saltos. El puente comprado hace más fácil volver por la marca.
@@ -264,7 +350,7 @@ local function objetivoDeRuta()
 end
 
 local function puntoDeAccion(quien, parte, prompt)
-	return quien == jugador and prompt.Enabled and cerca(rootDelJugador(), parte.Position, prompt.MaxActivationDistance + 0.6)
+	return quien == jugador and quien:GetAttribute("ModoBotin") == "Titular" and prompt.Enabled and cerca(rootDelJugador(), parte.Position, prompt.MaxActivationDistance + 0.6)
 end
 
 accionDesvio.Triggered:Connect(function(quien)
@@ -308,15 +394,23 @@ accionPedestal.Triggered:Connect(function(quien)
 	if etapa ~= "Vinculo" or not puntoDeAccion(quien, pedestal, accionPedestal) then
 		return
 	end
+	local sesionEscalera = sesionId
 	accionPedestal.Enabled = false
 	cambiarEtapa("Revelando", "El Eco abrió el camino", "Mira la escalera frente al pedestal.")
 	pedestal.Color = VERDE
 	escalera.Rampa.CanCollide = true
 	for numero = 1, 11 do
 		local peldano = escalera["Peldano" .. numero]
-		TweenService:Create(peldano, TweenInfo.new(0.24), { Transparency = 0.05 }):Play()
-		TweenService:Create(escalera["Borde" .. numero], TweenInfo.new(0.24), { Transparency = 0 }):Play()
-		task.wait(0.045)
+		local tweenPeldano = TweenService:Create(peldano, TweenInfo.new(0.24 * factorTiempoQA()), { Transparency = 0.05 })
+		registrarAnimacion(tweenPeldano)
+		tweenPeldano:Play()
+		local tweenBorde = TweenService:Create(escalera["Borde" .. numero], TweenInfo.new(0.24 * factorTiempoQA()), { Transparency = 0 })
+		registrarAnimacion(tweenBorde)
+		tweenBorde:Play()
+		task.wait(0.045 * factorTiempoQA())
+		if sesionId ~= sesionEscalera then
+			return
+		end
 	end
 	accionSemilla.Enabled = true
 	objetivoDeRuta()
@@ -364,7 +458,7 @@ accionSemilla.Triggered:Connect(function(quien)
 	cambiarEtapa("Abriendo", "La semilla se está abriendo…", "Algo empieza a brillar por dentro.")
 	semilla.Color = BLANCO
 	semilla.Luz.Brightness = 2
-	task.wait(0.38)
+	task.wait(0.38 * factorTiempoQA())
 	if jugador ~= quien then
 		return
 	end
@@ -406,7 +500,8 @@ accionSemilla.Triggered:Connect(function(quien)
 		panel.pago.Text = ("+%d energía%s"):format(ganancia, if bono > 1 then "  ·  Bono " .. Hallazgos.formatoBono(bono) else "")
 		local mejor = Hallazgos.variedades[mejorIndice]
 		panel.ventaja.Text = if abrioMirador then "¡Abrió el Mirador de Aurora!"
-			else ("Tu " .. mejor.nombre .. " da " .. Hallazgos.formatoBono(mejor.bono) .. " de energía en futuras expediciones.")
+			elseif mejor and mejor.bono > 1 then ("Tu " .. mejor.nombre .. " da " .. Hallazgos.formatoBono(mejor.bono) .. " de energía en futuras expediciones.")
+			else "Sigue buscando Ecos más raros para aumentar tu bono de energía."
 		panel.resultado.Visible = true
 	end
 
@@ -430,6 +525,22 @@ accionBaliza.Triggered:Connect(function(quien)
 	mostrarObjetivo("Baliza de Aurora descubierta", "+60 energía. Puedes volver por el mismo puente.")
 end)
 
+local function calcularOrigen()
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.RespectCanCollide = true
+	local excluir = { objetos }
+	if jugador and jugador.Character then
+		table.insert(excluir, jugador.Character)
+	end
+	params.FilterDescendantsInstances = excluir
+	local resultado = workspace:Raycast(Vector3.new(22.5, 60, -4), Vector3.new(0, -100, 0), params)
+	if resultado and resultado.Normal.Y >= 0.7 and resultado.Position.Y >= 10 and resultado.Position.Y <= 35 then
+		return Vector3.new(22.5, resultado.Position.Y + 3.5, -4)
+	end
+	return ORIGEN
+end
+
 accionRegreso.Triggered:Connect(function(quien)
 	if etapa ~= "Hallazgo" or not puntoDeAccion(quien, puerto, accionRegreso) then
 		return
@@ -444,14 +555,86 @@ accionRegreso.Triggered:Connect(function(quien)
 	if panel then
 		panel.resultado.Visible = false
 	end
-	quien.Character:PivotTo(CFrame.lookAt(ORIGEN, ORIGEN + Vector3.xAxis))
+	local destino = calcularOrigen()
+	if quien.Character then
+		quien.Character:PivotTo(CFrame.lookAt(destino, destino + Vector3.xAxis))
+	end
 	actualizarProgreso()
 	accionSemilla.Enabled = true
 	objetivoDeRuta()
 end)
 
+function resetearSesion()
+	-- Orden crítico (S15-FIX01/FIX02): invalidar -> cancelar tweens -> restaurar mundo -> PivotTo(ecoOrigen) -> limpiar estado.
+	sesionId += 1
+	cancelarAnimaciones()
+	local nuevo = nuevoEstadoSesion()
+	etapa = nuevo.etapa
+	quieto = nuevo.quieto
+	energia = nuevo.energia
+	coleccion = nuevo.coleccion
+	cantidad = nuevo.cantidad
+	repeticion = nuevo.repeticion
+	mejorIndice = nuevo.mejorIndice
+	conMarca = nuevo.conMarca
+	tienePuente = nuevo.tienePuente
+	tieneMirador = nuevo.tieneMirador
+	balizaRecogida = nuevo.balizaRecogida
+	if companero then
+		companero:Destroy()
+		companero = nil
+	end
+	if guiTitular then
+		guiTitular:Destroy()
+		guiTitular = nil
+	end
+	panel = nil
+	jugador = nil
+	accionPedestal.Enabled = false
+	accionSemilla.Enabled = false
+	accionRegreso.Enabled = false
+	accionBaliza.Enabled = false
+	accionMarca.Enabled = true
+	accionTaller.Enabled = true
+	marca.Color = ORO
+	puente.CanCollide = false
+	puente.Transparency = 1
+	arco.CanCollide = false
+	arco.Transparency = 1
+	escalera.Rampa.CanCollide = false
+	for numero = 1, 11 do
+		escalera["Peldano" .. numero].Transparency = 1
+		escalera["Borde" .. numero].Transparency = 1
+	end
+	for _, rastro in ipairs(isla.Rastros:GetChildren()) do
+		for _, parte in ipairs(rastro:GetChildren()) do
+			if parte:IsA("BasePart") then
+				parte.Transparency = 1
+			end
+		end
+	end
+	eco:PivotTo(ecoOrigen)
+	circulo.Transparency = 1
+	semilla.Color = VERDE
+	semilla.Luz.Color = VERDE
+	semilla.Luz.Brightness = 1.2
+	circulo.Color = LILA
+	isla:SetAttribute("Etapa", etapa)
+end
+
 isla:SetAttribute("Etapa", etapa)
 Players.PlayerAdded:Connect(prepararJugador)
+Players.PlayerRemoving:Connect(function(quien)
+	if quien == jugador then
+		resetearSesion()
+		for _, siguiente in ipairs(Players:GetPlayers()) do
+			if siguiente ~= quien and siguiente.Parent == Players then
+				task.spawn(prepararJugador, siguiente)
+				break
+			end
+		end
+	end
+end)
 for _, conectado in ipairs(Players:GetPlayers()) do
 	task.spawn(prepararJugador, conectado)
 end
