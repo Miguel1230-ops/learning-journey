@@ -469,8 +469,8 @@ table.insert(connections, Players.PlayerRemoving:Connect(function(player)
 	if player.Character then removeEsp(player.Character) end
 end))
 
--- Run after game camera scripts
-RunService:BindToRenderStep("UniversalEspAimV2", Enum.RenderPriority.Last.Value + 10, function()
+-- Run on RenderStepped so camera writes stick after game camera scripts
+table.insert(connections, RunService.RenderStepped:Connect(function()
 	local ok, err = pcall(function()
 		local targets = collectTargets()
 		updateEsp(targets)
@@ -480,6 +480,6 @@ RunService:BindToRenderStep("UniversalEspAimV2", Enum.RenderPriority.Last.Value 
 		status.reason = "error: " .. tostring(err)
 	end
 	statusLabel.Text = string.format("Target: %s\nStatus: %s", status.target, status.reason)
-end)
+end))
 
 print("[UniversalEspAimV2] loaded. Insert = menu, End = unload, auto-aim active.")
