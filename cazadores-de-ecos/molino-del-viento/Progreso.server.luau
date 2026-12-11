@@ -1,5 +1,9 @@
+-- S4.5 v1
+-- S1-BUG11 v1, S1-BUG13 v1, S15-FIX03 v1
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Datos = require(script.Parent:WaitForChild("ProgresoDatos"))
@@ -39,6 +43,9 @@ local function publicarEconomia(ficha)
 	for atributo, valor in pairs(Datos.Calcular(ficha.avance)) do
 		jugador:SetAttribute(atributo, valor)
 	end
+	jugador:SetAttribute("MonedasGanadasEnCaza", ficha.avance.MonedasGanadasEnCaza or 0)
+	jugador:SetAttribute("UltimoIdCicloCaza", ficha.avance.UltimoIdCicloCaza or 0)
+	jugador:SetAttribute("CazaEnfriamientoHasta", ficha.avance.CazaEnfriamientoHasta or 0)
 end
 
 local function aplicar(ficha, datos)
@@ -59,6 +66,33 @@ local function aplicar(ficha, datos)
 		if ficha.jugador.Parent == Players then
 			ficha.jugador:SetAttribute("PlaneadorEquipado", combinado.PlaneadorEquipado)
 		end
+	end
+	for id in pairs(Datos.CONSUMIBLES) do
+		local campo = id .. "Cargas"
+		ficha.avance[campo] = combinado[campo]
+		if ficha.jugador.Parent == Players then
+			ficha.jugador:SetAttribute(campo, combinado[campo])
+		end
+	end
+	ficha.avance.MonedasGanadasEnCaza = combinado.MonedasGanadasEnCaza
+	ficha.avance.UltimoIdCicloCaza = combinado.UltimoIdCicloCaza
+	ficha.avance.CazaEnfriamientoHasta = combinado.CazaEnfriamientoHasta
+	ficha.avance.MonedasGastadasEnConsumibles = combinado.MonedasGastadasEnConsumibles
+	ficha.avance.MonedasGastadasEnFuria = combinado.MonedasGastadasEnFuria
+	ficha.avance.MonedasGastadasEnEntrenamiento = combinado.MonedasGastadasEnEntrenamiento
+	for id in pairs(Datos.STATS) do
+		local campo = id .. "Nivel"
+		ficha.avance[campo] = combinado[campo]
+		if ficha.jugador.Parent == Players then
+			ficha.jugador:SetAttribute(campo, combinado[campo])
+		end
+	end
+	ficha.avance.FuriaIntento = combinado.FuriaIntento
+	ficha.avance.FuriaEstado = combinado.FuriaEstado
+	ficha.avance.BastonEstilo = combinado.BastonEstilo
+	if ficha.jugador.Parent == Players then
+		ficha.jugador:SetAttribute("PrecioFuria", Datos.PrecioFuria(combinado))
+		ficha.jugador:SetAttribute("BastonEstilo", combinado.BastonEstilo)
 	end
 	publicarEconomia(ficha)
 	if cambioVisible and ficha.jugador.Parent == Players then
@@ -92,7 +126,11 @@ local function guardar(ficha, intentos)
 		aplicar(ficha, guardado)
 		indicar(ficha, if ficha.guardada == ficha.revision then "Guardado" else "SinGuardar")
 	else
-		indicar(ficha, "Reintentando")
+		if not ficha.cerrando then
+			indicar(ficha, "Reintentando")
+		else
+			indicar(ficha, "SinGuardar")
+		end
 		warn("[Cazadores de Ecos] Falló el guardado del progreso:", fallo)
 	end
 	ficha.guardando = false
@@ -138,7 +176,8 @@ local function cargar(ficha)
 		end
 	end
 
-	if ficha.cerrando or ficha.jugador.Parent ~= Players or (ficha.cargaConfirmada and not ok) then
+	-- GetAsync puede devolver una lectura anterior a una transacción ya confirmada.
+	if ficha.cerrando or ficha.jugador.Parent ~= Players or ficha.cargaConfirmada then
 		return
 	end
 	if ok then
@@ -161,6 +200,7 @@ end
 
 local function capturar(ficha, nombre)
 	if nombre == "MejoraPedernal" or nombre == "PlaneadorAvanzado"
+		or nombre == "FuriaDerrotada" or nombre == "BastonFuria"
 		or (nombre == "EncargoPedernal" and not ficha.avance.MejoraPedernal) then
 		return false
 	end
@@ -192,6 +232,8 @@ local function recibir(jugador)
 	jugador:SetAttribute("ModoGuardado", if ficha.nube then "Nube" else "Sesion")
 	jugador:SetAttribute("ProgresoListo", false)
 	jugador:SetAttribute("ProgresoRevision", 0)
+	jugador:SetAttribute("PrecioFuria", Datos.PrecioFuria(ficha.avance))
+	jugador:SetAttribute("BastonEstilo", "Clasico")
 	indicar(ficha, "Cargando")
 
 	for _, nombre in ipairs(Datos.Claves) do
@@ -216,6 +258,14 @@ local function tramitar(jugador, opcion, validar, escribir)
 	if not ficha or not ficha.lista or ficha.cerrando or ficha.jugador.Parent ~= Players then
 		return false, "ProgresoNoListo"
 	end
+	-- Serializar lecturas y escrituras del perfil, incluidas las cargas.
+	local esperarCompra = escribir == Datos.Consumir or escribir == Datos.RegistrarMuerteFuria
+		or escribir == Datos.RecompensarFuria
+	while ficha.guardando or (esperarCompra and ficha.comprando) do
+		if ficha.cerrando or jugador.Parent ~= Players then return false, "ProgresoNoListo" end
+		task.wait()
+	end
+	if ficha.cerrando or jugador.Parent ~= Players then return false, "ProgresoNoListo" end
 	if ficha.comprando then
 		return false, "Comprando"
 	end
@@ -248,15 +298,43 @@ local function tramitar(jugador, opcion, validar, escribir)
 	if not perfil then
 		indicar(ficha, "Reintentando")
 		warn("[Cazadores de Ecos] No se pudo confirmar el cambio de equipo:", resultado)
-		return false, "GuardadoNoDisponible"
+		local codigo = if type(resultado) == "string" and Datos.MOTIVOS[resultado]
+			then resultado else "GuardadoNoDisponible"
+		return false, codigo
 	end
 	ficha.guardada = math.max(ficha.guardada, revision)
 	ficha.cargaConfirmada = true
 	aplicar(ficha, perfil)
 	indicar(ficha, if ficha.guardada == ficha.revision then "Guardado" else "SinGuardar")
 	programarGuardado(ficha, ESPERA_GUARDADO)
-	return resultado == "Comprada" or resultado == "Equipado", resultado
+	local precioFuria = if escribir == Datos.CobrarEntradaFuria and resultado == "Ok" then perfil.FuriaPrecioCobrado else nil
+	return resultado == "Comprada" or resultado == "Equipado" or resultado == "Ok", resultado, precioFuria
 end
+
+local ingresoCaza = Instance.new("BindableFunction")
+ingresoCaza.Name = "RegistrarIngresoCaza"
+ingresoCaza.OnInvoke = function(jugador, idCiclo, pago, enfriamientoHasta)
+	local ficha = sesiones[jugador]
+	if not ficha or not ficha.lista or ficha.cerrando or jugador.Parent ~= Players then
+		return false, "ProgresoNoListo"
+	end
+	if not Datos.IdCicloCazaValido(idCiclo) then
+		return false, "CicloInvalido"
+	end
+	if idCiclo <= (ficha.avance.UltimoIdCicloCaza or 0) then return true, "Ok" end
+	local ahora = workspace:GetServerTimeNow()
+	if ahora < (ficha.proximoIngresoCaza or 0) then return false, "Comprando" end
+	ficha.proximoIngresoCaza = ahora + 1
+
+	local _, motivoPago = Datos.AplicarIngresoCaza({}, pago)
+	if motivoPago ~= "Ok" then return false, motivoPago end
+	if type(enfriamientoHasta) ~= "number" or not (enfriamientoHasta > ahora) or enfriamientoHasta == math.huge then
+		return false, "CicloInvalido"
+	end
+	return tramitar(jugador, { id = idCiclo, pago = pago, hasta = enfriamientoHasta, ahora = ahora },
+		function() return true end, Datos.RegistrarIngresoCaza)
+end
+ingresoCaza.Parent = script.Parent
 
 local function publicarCompra(nombre, producto, validar)
 	local compra = Instance.new("BindableFunction")
@@ -277,6 +355,145 @@ equipar.OnInvoke = function(jugador, eleccion)
 end
 equipar.Parent = script.Parent
 
+local function publicarConsumible(nombre, id)
+	local compra = Instance.new("BindableFunction")
+	compra.Name = nombre
+	compra.OnInvoke = function(jugador)
+		return tramitar(jugador, id, Datos.PuedeComprarConsumible, Datos.ComprarConsumible)
+	end
+	compra.Parent = script.Parent
+	return compra
+end
+
+local comprasConsumibles = {
+	PocionResonancia = publicarConsumible("ComprarPocionResonancia", "PocionResonancia"),
+	CristalRefuerzo = publicarConsumible("ComprarCristalRefuerzo", "CristalRefuerzo"),
+	TonicoVelocidad = publicarConsumible("ComprarTonicoVelocidad", "TonicoVelocidad"),
+	AmuletoRetorno = publicarConsumible("ComprarAmuletoRetorno", "AmuletoRetorno"),
+}
+local consumir = Instance.new("BindableFunction")
+consumir.Name = "ConsumirConsumible"
+consumir.OnInvoke = function(jugador, id)
+	return tramitar(jugador, id, Datos.PuedeConsumir, Datos.Consumir)
+end
+consumir.Parent = script.Parent
+
+local compraRemota = Instance.new("RemoteFunction")
+compraRemota.Name = "ComprarConsumible"
+compraRemota.OnServerInvoke = function(jugador, id)
+	local compra = if type(id) == "string" then comprasConsumibles[id] else nil
+	if not compra then return false, "ConsumibleDesconocido" end
+	local ficha = sesiones[jugador]
+	if not ficha or not ficha.lista or ficha.cerrando then return false, "ProgresoNoListo" end
+	local ahora = os.clock()
+	if ahora < (ficha.proximaCompraConsumible or 0) then return false, "Comprando" end
+	ficha.proximaCompraConsumible = ahora + 0.5
+	return compra:Invoke(jugador)
+end
+compraRemota.Parent = ReplicatedStorage
+
+local ConsumiblesActivos = require(script.Parent:WaitForChild("ConsumiblesActivos"))
+local usarRemoto = Instance.new("RemoteFunction")
+usarRemoto.Name = "UsarConsumible"
+usarRemoto.OnServerInvoke = function(jugador, payload)
+	local id = if type(payload) == "table" then payload.id elseif type(payload) == "string" then payload else nil
+	if type(id) ~= "string" or not Datos.CONSUMIBLES[id] then
+		return false, "ConsumibleDesconocido"
+	end
+	local ficha = sesiones[jugador]
+	if not ficha or not ficha.lista or ficha.cerrando then
+		return false, "ProgresoNoListo"
+	end
+	local ahora = os.clock()
+	if ahora < (ficha.proximoUsoConsumible or 0) then
+		return false, "EnCooldown"
+	end
+	ficha.proximoUsoConsumible = ahora + 0.5
+	return ConsumiblesActivos.usar(jugador, id)
+end
+usarRemoto.Parent = ReplicatedStorage
+
+local mejorarStatBindable = Instance.new("BindableFunction")
+mejorarStatBindable.Name = "MejorarStat"
+mejorarStatBindable.OnInvoke = function(jugador, payload)
+	local stat = if type(payload) == "table" then payload.stat elseif type(payload) == "string" then payload else nil
+	return tramitar(jugador, stat, Datos.PuedeMejorarStat, Datos.MejorarStat)
+end
+mejorarStatBindable.Parent = script.Parent
+
+local mejorarStatRemoto = Instance.new("RemoteFunction")
+mejorarStatRemoto.Name = "MejorarStat"
+mejorarStatRemoto.OnServerInvoke = function(jugador, payload)
+	local stat = if type(payload) == "table" then payload.stat elseif type(payload) == "string" then payload else nil
+	if type(stat) ~= "string" or not Datos.STATS[stat] then
+		return false, "StatDesconocido"
+	end
+	local ficha = sesiones[jugador]
+	if not ficha or not ficha.lista or ficha.cerrando then
+		return false, "ProgresoNoListo"
+	end
+	local ahora = os.clock()
+	if ahora < (ficha.proximaMejoraStat or 0) then
+		return false, "Comprando"
+	end
+	ficha.proximaMejoraStat = ahora + 0.5
+	return mejorarStatBindable:Invoke(jugador, stat)
+end
+-- S4-6 v1
+for id, def in pairs(Datos.STATS) do
+	mejorarStatRemoto:SetAttribute(id .. "Vendible", def.vendible == true)
+end
+mejorarStatRemoto.Parent = ReplicatedStorage
+
+local cobrarFuria = Instance.new("BindableFunction")
+cobrarFuria.Name = "CobrarEntradaFuria"
+cobrarFuria.OnInvoke = function(jugador)
+	local ficha = sesiones[jugador]
+	if not ficha then return false, "ProgresoNoListo" end
+	if ficha.cobrandoFuria then return false, "Comprando" end
+	ficha.cobrandoFuria = true
+	local intento = ficha.intentoFuriaPendiente or HttpService:GenerateGUID(false)
+	ficha.intentoFuriaPendiente = intento
+	local ok, motivo, precio = tramitar(jugador, intento, Datos.PuedeCobrarEntradaFuria, Datos.CobrarEntradaFuria)
+	if ok or motivo ~= "GuardadoNoDisponible" then ficha.intentoFuriaPendiente = nil end
+	ficha.cobrandoFuria = false
+	return ok, motivo, if ok then intento else nil, precio
+end
+cobrarFuria.Parent = script.Parent
+
+local function publicarResultadoFuria(nombre, validar, escribir)
+	local resultado = Instance.new("BindableFunction")
+	resultado.Name = nombre
+	resultado.OnInvoke = function(jugador, intento)
+		return tramitar(jugador, intento, validar, escribir)
+	end
+	resultado.Parent = script.Parent
+end
+
+publicarResultadoFuria("RegistrarMuerteFuria", Datos.PuedeRegistrarMuerteFuria, Datos.RegistrarMuerteFuria)
+publicarResultadoFuria("RecompensarFuria", Datos.PuedeRecompensarFuria, Datos.RecompensarFuria)
+
+local cambiarEstilo = Instance.new("BindableFunction")
+cambiarEstilo.Name = "CambiarEstiloBaston"
+cambiarEstilo.OnInvoke = function(jugador, estilo)
+	return tramitar(jugador, estilo, Datos.PuedeCambiarEstiloBaston, Datos.CambiarEstiloBaston)
+end
+cambiarEstilo.Parent = script.Parent
+
+local estiloRemoto = Instance.new("RemoteFunction")
+estiloRemoto.Name = "CambiarEstiloBaston"
+estiloRemoto.OnServerInvoke = function(jugador, estilo)
+	if estilo ~= "Clasico" and estilo ~= "Furia" then return false, "EstiloDesconocido" end
+	local ficha = sesiones[jugador]
+	if not ficha or not ficha.lista or ficha.cerrando then return false, "ProgresoNoListo" end
+	local ahora = os.clock()
+	if ahora < (ficha.proximoEstiloBaston or 0) then return false, "Comprando" end
+	ficha.proximoEstiloBaston = ahora + 0.5
+	if ficha.avance.BastonEstilo == estilo then return true, "Ok" end
+	return cambiarEstilo:Invoke(jugador, estilo)
+end
+estiloRemoto.Parent = ReplicatedStorage
+
 local function cerrar(ficha, limite)
 	if ficha.cerrando then
 		return
@@ -292,8 +509,10 @@ local function cerrar(ficha, limite)
 	while (ficha.guardando or ficha.comprando) and os.clock() < limite do
 		task.wait()
 	end
-	if os.clock() < limite then
-		guardar(ficha, 2)
+	if os.clock() < limite - 1 then
+		guardar(ficha, 1)
+	else
+		warn("[Cazadores de Ecos] Tiempo insuficiente para guardado final al cerrar.")
 	end
 	sesiones[ficha.jugador] = nil
 end
@@ -310,7 +529,7 @@ for _, jugador in ipairs(Players:GetPlayers()) do
 end
 
 game:BindToClose(function()
-	local limite = os.clock() + 24
+	local limite = os.clock() + 27
 	for _, ficha in pairs(sesiones) do
 		task.spawn(cerrar, ficha, limite)
 	end

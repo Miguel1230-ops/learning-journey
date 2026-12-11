@@ -1,3 +1,4 @@
+-- S8-H1 v1
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -318,8 +319,8 @@ local function iniciar(inicio, mutacion, apertura, duracion)
 		sombra.BackgroundTransparency = 1 - entrada * desenlace * 0.57
 		if camara then
 			local desliz = 1 - (1 - math.clamp(edad / 2.25, 0, 1)) ^ 2
-			local desde = Vector3.new(343.2, 26.8, -7)
-			local hasta = Vector3.new(345.4, 26.35, -5.7)
+			local desde = Vector3.new(343.2, 26.8, -87)
+			local hasta = Vector3.new(345.4, 26.35, -85.7)
 			local objetivo = centro + Vector3.yAxis * (0.85 + t * 1.4)
 			camara.CFrame = CFrame.lookAt(desde:Lerp(hasta, desliz), objetivo)
 			camara.Focus = CFrame.new(objetivo)
@@ -392,13 +393,13 @@ jugador.CharacterRemoving:Connect(terminar)
 
 local guia = crear("Folder", arte, { Name = "CorrienteDelMirador" })
 local pasos = {
-	{ Vector3.new(350.6, 20.16, 4.65), Vector3.new(0.44, 0, 1) },
-	{ Vector3.new(352.2, 20.16, 8.2), Vector3.new(0.8, 0, 1) },
-	{ Vector3.new(355.4, 20.16, 11.25), Vector3.new(1, 0, 0.57) },
-	{ Vector3.new(359.4, 20.16, 13), Vector3.xAxis },
-	{ Vector3.new(363, 20.16, 13), Vector3.xAxis },
-	{ Vector3.new(370.1, 20.16, 13), Vector3.xAxis },
-	{ Vector3.new(378.5, 20.16, 13), Vector3.xAxis },
+	{ Vector3.new(350.6, 20.16, -75.35), Vector3.new(0.44, 0, 1) },
+	{ Vector3.new(352.2, 20.16, -71.8), Vector3.new(0.8, 0, 1) },
+	{ Vector3.new(355.4, 20.16, -68.75), Vector3.new(1, 0, 0.57) },
+	{ Vector3.new(359.4, 20.16, -67), Vector3.xAxis },
+	{ Vector3.new(363, 20.16, -67), Vector3.xAxis },
+	{ Vector3.new(370.1, 20.16, -67), Vector3.xAxis },
+	{ Vector3.new(378.5, 20.16, -67), Vector3.xAxis },
 }
 local marcas = {}
 for i, paso in ipairs(pasos) do
@@ -431,7 +432,7 @@ local function guiar()
 	for i, hebra in ipairs(hebras) do
 		local progreso = (t * 0.18 + i * 0.194) % 1
 		if mostrar and not quieto then
-			local z = if i % 2 == 0 then 8.1 else 17.9
+			local z = if i % 2 == 0 then -71.9 else -62.1
 			local y = 20.65 + (i % 3) * 0.72
 			local x = 356.4 + progreso * (ruta.Baliza.Position.X - 356.4)
 			hebra.Position = Vector3.new(x, y, z + math.sin(t * 1.4 + i) * 0.39)

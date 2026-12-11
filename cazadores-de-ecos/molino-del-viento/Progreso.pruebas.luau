@@ -49,9 +49,11 @@ assert(Datos.Escribir(compras, "compra", perfilAntiguo))
 local compraA = compras:GetAsync("compra")
 local compraB = compras:GetAsync("compra")
 compraA.MejoraPedernal = true
-compraB.MejoraPedernal = true
-assert(Datos.Escribir(compras, "compra", compraA))
-local compraFusionada = assert(Datos.Escribir(compras, "compra", compraB))
+local sinRecibo = assert(Datos.Escribir(compras, "compra", compraA))
+assert(not sinRecibo.MejoraPedernal and Datos.Calcular(sinRecibo).Monedas == 100)
+local primeraCompra, motivoA = Datos.Comprar(compras, "compra", compraA, "MejoraPedernal")
+local compraFusionada, motivoB = Datos.Comprar(compras, "compra", compraB, "MejoraPedernal")
+assert(primeraCompra and motivoA == "Comprada" and motivoB == "YaComprada")
 assert(compraFusionada.MejoraPedernal and compraFusionada.Version == 3)
 assert(Datos.Calcular(compraFusionada).Monedas == 40, "Dos compras simultáneas descuentan un único recibo.")
 assert(Datos.RecargaEscudo(compraFusionada) == 2.65 and Datos.RecargaEscudo(perfilAntiguo) == 3.95)
@@ -69,10 +71,10 @@ assert(completo.Nivel == 3 and completo.Experiencia == 250 and completo.Monedas 
 	and completo.XpNivel == 30 and completo.XpMeta == 140)
 
 local reciboHeredado = Datos.Normalizar({ Lucero = true, EncargoPedernal = true })
-assert(reciboHeredado.MejoraPedernal and reciboHeredado.EncargoPedernal)
+assert(not reciboHeredado.MejoraPedernal and not reciboHeredado.EncargoPedernal)
 local reciboInvalido = Datos.Normalizar({ Cometa = true, Pedernal = true, MejoraPedernal = true, EncargoPedernal = true })
-assert(not reciboInvalido.MejoraPedernal and not reciboInvalido.EncargoPedernal
-	and Datos.Calcular(reciboInvalido).Monedas == 50)
+assert(reciboInvalido.MejoraPedernal and reciboInvalido.EncargoPedernal
+	and Datos.Calcular(reciboInvalido).Monedas == 15)
 
 local puedePlanear, motivoPlaneador = Datos.PuedeComprarPlaneador(nil)
 assert(not puedePlanear and motivoPlaneador == "FaltaCometa")
@@ -198,4 +200,96 @@ local raro = assert(Datos.Escribir(memoria, "nido", { NimboAurora = true }))
 local repetido = assert(Datos.Escribir(memoria, "nido", perfilAnterior))
 assert(raro.Nimbo and repetido.Nimbo and repetido.NimboAurora)
 assert(Datos.Calcular(repetido).Monedas == Datos.Calcular(perfilAnterior).Monedas)
+local flags = Datos.Memoria()
+assert(Datos.CobrarEntradaFuria(flags, "furia", { Pedernal = true }, "qa-furia"))
+local victoria, codigoVictoria = Datos.RecompensarFuria(flags, "furia", {}, "qa-furia")
+assert(victoria and codigoVictoria == "Ok" and victoria.FuriaDerrotada and victoria.BastonFuria)
+assert(Datos.Escribir(flags, "furia", { TesoroRevelado = true, FuriaDerrotada = false, BastonFuria = false }))
+local recarga = Datos.Normalizar(flags:GetAsync("furia"))
+assert(recarga.FuriaDerrotada and recarga.BastonFuria and recarga.TesoroRevelado)
+print("[S4-0] Flags recargados", recarga.FuriaDerrotada, recarga.BastonFuria, recarga.TesoroRevelado)
+
+-- S4-1 v1: Pruebas de ingreso persistente en ProgresoDatos
+do
+	-- 1. MOTIVOS y constantes
+	assert(Datos.PAGO_MAXIMO_CAZA == 240, "PAGO_MAXIMO_CAZA debe ser 240")
+	assert(Datos.TOPE_INGRESO_CAZA == 1_000_000, "TOPE_INGRESO_CAZA debe ser 1_000_000")
+	assert(Datos.MOTIVOS.PagoInvalido == "PagoInvalido", "Falta PagoInvalido en MOTIVOS")
+	assert(Datos.MOTIVOS.LimiteAlcanzado == "LimiteAlcanzado", "Falta LimiteAlcanzado en MOTIVOS")
+
+	-- 2. Normalizar MonedasGanadasEnCaza
+	assert(Datos.Normalizar({}).MonedasGanadasEnCaza == 0, "Ausente -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = "100" }).MonedasGanadasEnCaza == 0, "Texto -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = true }).MonedasGanadasEnCaza == 0, "Booleano -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = 0/0 }).MonedasGanadasEnCaza == 0, "NaN -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = math.huge }).MonedasGanadasEnCaza == 0, "+inf -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = -math.huge }).MonedasGanadasEnCaza == 0, "-inf -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = -50 }).MonedasGanadasEnCaza == 0, "Negativo -> 0")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = 12.7 }).MonedasGanadasEnCaza == 12, "Decimal -> floor")
+	assert(Datos.Normalizar({ MonedasGanadasEnCaza = 1_500_000 }).MonedasGanadasEnCaza == 1_000_000, "Mayor que tope -> tope")
+
+	-- 3. Calcular + Profile C (450/130/4) + Oráculo
+	local perfilC = {
+		MolinoVista = true, Molino = true, Lucero = true, VigiasDerrotados = true,
+		Cometa = true, TesoroRevelado = true, Pedernal = true, MejoraPedernal = true,
+		EncargoPedernal = true, PlaneadorAvanzado = true, FaroEncendido = true,
+		Prisma = true, Rebote = true, Nimbo = true, NimboAurora = true,
+		Vendaval = true, FuriaDerrotada = true,
+		MonedasGastadasEnFuria = 20,
+	}
+	local resC = Datos.Calcular(perfilC)
+	assert(resC.Experiencia == 450 and resC.Monedas == 130 and resC.Nivel == 4, "Profile C debe dar 450/130/4")
+	local conCaza = Datos.Calcular({
+		MolinoVista = true, Molino = true, Lucero = true, VigiasDerrotados = true,
+		Cometa = true, TesoroRevelado = true, Pedernal = true, MejoraPedernal = true,
+		EncargoPedernal = true, PlaneadorAvanzado = true, FaroEncendido = true,
+		Prisma = true, Rebote = true, Nimbo = true, NimboAurora = true,
+		Vendaval = true, FuriaDerrotada = true,
+		MonedasGastadasEnFuria = 20,
+		MonedasGanadasEnCaza = 240,
+	})
+	assert(conCaza.Monedas == 130 + 240, "Ingreso de 240 debe sumar 1:1")
+	assert(conCaza.Experiencia == 450 and conCaza.Nivel == 4, "Ingreso no debe alterar XP ni Nivel")
+
+	-- 4. Fusionar ignora ganado.MonedasGanadasEnCaza
+	local fusionado = Datos.Fusionar({ MonedasGanadasEnCaza = 50 }, { MonedasGanadasEnCaza = 999999 })
+	assert(fusionado.MonedasGanadasEnCaza == 50, "Fusionar debe conservar anterior y nunca leer ganado")
+
+	-- 5. AplicarIngresoCaza: válidos, rechazos, inmutabilidad y tope
+	local orig = { MonedasGanadasEnCaza = 10, ExtraCampo = "intacto" }
+	local nuevo, mot = Datos.AplicarIngresoCaza(orig, 240)
+	assert(mot == "Ok" and nuevo and nuevo.MonedasGanadasEnCaza == 250, "Pago 240 válido")
+	assert(nuevo.ExtraCampo == "intacto" and orig.MonedasGanadasEnCaza == 10, "No muta entrada y preserva campos")
+	for _, malo in ipairs({ 0, -1, 1.5, 0/0, math.huge, -math.huge, 241, "10", true, {} }) do
+		local r, m = Datos.AplicarIngresoCaza(orig, malo)
+		assert(r == nil and m == "PagoInvalido", "Pago inválido debe rechazarse")
+	end
+	local rNil, mNil = Datos.AplicarIngresoCaza(nil, 10)
+	assert(rNil == nil and mNil == "PerfilIlegible", "Perfil nil debe dar PerfilIlegible")
+	local rLim, mLim = Datos.AplicarIngresoCaza({ MonedasGanadasEnCaza = 999_900 }, 101)
+	assert(rLim == nil and mLim == "LimiteAlcanzado", "Exceder tope debe dar LimiteAlcanzado")
+
+	-- 6. Ida y vuelta en Memoria() + simulación de dos servidores
+	local mem = Datos.Memoria()
+	local clave = "S4_1_QA"
+	mem:UpdateAsync(clave, function(ant)
+		local p = ant or {}
+		local act, cod = Datos.AplicarIngresoCaza(p, 100)
+		assert(cod == "Ok" and act)
+		return act
+	end)
+	mem:UpdateAsync(clave, function(ant)
+		local act, cod = Datos.AplicarIngresoCaza(ant, 50)
+		assert(cod == "Ok" and act)
+		return act
+	end)
+	mem:UpdateAsync(clave, function(ant)
+		local act, cod = Datos.AplicarIngresoCaza(ant, 30)
+		assert(cod == "Ok" and act)
+		return act
+	end)
+	local recargado = mem:GetAsync(clave)
+	assert(recargado and recargado.MonedasGanadasEnCaza == 180, "Ida y vuelta + 2 servidores simulados debe dar 180")
+end
+
 return "Compras, economía, elección de planeador, perfiles antiguos y persistencia de Nimbo y Aurora verificados."

@@ -1,3 +1,5 @@
+-- S7-3 v1
+-- S4.5 v1
 -- Cada destino se deduce de los hitos del jugador, también al cargar una partida antigua.
 local Ruta = {}
 local destinos = {
@@ -37,4 +39,65 @@ function Ruta.destino(p)
 	else id = "Farero" end
 	return id, destinos[id]
 end
+-- S5-2 v1
+local hitos = {
+	Inicio = "Rescata a Cometa para abrir el planeador.",
+	Aro = "Despierta a Vendaval para subir con las corrientes.",
+	Cornisa = "Enciende la baliza para marcar el camino al Refugio.",
+	Refugio = "Lleva a Cometa al Refugio y conoce al Farero.",
+	Farero = "El Farero te mostrará dónde encontrar a Pedernal.",
+	Geoda = "Vence al Guardián y desbloquea el escudo de Pedernal.",
+	Taller = "El escudo rápido te ayuda a proteger la chispa.",
+	Relevo = "Completa el relevo para ganar experiencia y monedas.",
+	Molino = "Rescata a Lucero para leer las marcas de las ruinas.",
+	Consulta = "Descubre cómo conseguir la lente que falta.",
+	Revancha = "Consigue la lente para usar el espejo del Faro.",
+	Faro = "Enciende el Faro, abre la cámara con la lente y recoge Prisma para acceder a la torre.",
+	Nido = "Abre el cascarón para rescatar a Nimbo.",
+	Libre = "Repite el vuelo por los tres aros para descubrir la variante Aurora.",
+}
+
+local objetivosCortos = {
+	Inicio = "Busca el tótem",
+	Aro = "Cruza el aro",
+	Cornisa = "Enciende la baliza",
+	Refugio = "Lleva a Cometa al Refugio",
+	Farero = "Habla con el Farero",
+	Geoda = "Entra en la Geoda",
+	Taller = "Visita el taller",
+	Relevo = "Acepta el relevo",
+	Molino = "Planea al Molino",
+	Consulta = "Vuelve con Lucero",
+	Revancha = "Recupera la lente",
+	Faro = "Zarpa hacia las Ruinas",
+	Nido = "Busca el huevo de Nimbo",
+	Libre = "Explora las islas",
+}
+
+function Ruta.objetivoCorto(id, fase)
+	if id == "Inicio" and fase == "Defensa" then return "Protege el nido" end
+	if id == "Inicio" and fase == "Rescate" then return "Rescata a Cometa" end
+	return objetivosCortos[id]
+end
+
+function Ruta.textoActual(id, indicacion, jugador)
+	if id ~= "Inicio" then return indicacion[1], indicacion[2] end
+	local fase = jugador:GetAttribute("FaseNido")
+	if fase == "Rescate" then
+		return jugador:GetAttribute("TituloNido") or "Rescata a Cometa",
+			jugador:GetAttribute("PistaNido") or "Acércate al nido y recoge al Eco que protegiste."
+	end
+	if fase == "Defensa" or fase == "Perdido" then
+		return jugador:GetAttribute("TituloNido") or indicacion[1], jugador:GetAttribute("PistaNido") or indicacion[2]
+	end
+	return indicacion[1], indicacion[2]
+end
+
+function Ruta.siguienteHito(id, jugador)
+	if id == "Libre" and jugador and jugador:GetAttribute("NimboAurora") then
+		return "Ya descubriste a Nimbo Aurora. Vuelve a tus islas favoritas cuando quieras."
+	end
+	return hitos[id] or ""
+end
+
 return Ruta

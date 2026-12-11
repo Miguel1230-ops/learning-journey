@@ -1,6 +1,29 @@
+-- S4.5 v1
 -- Piezas del equipo de exploración. Los controladores de cada zona conservan sus acciones.
 local Input = game:GetService("UserInputService")
 local UI = {}
+-- S5-1 v1
+UI.tema = table.freeze({
+	noche = Color3.fromRGB(14, 29, 43),
+	panel = Color3.fromRGB(17, 39, 53),
+	tarjeta = Color3.fromRGB(24, 48, 62),
+	borde = Color3.fromRGB(65, 101, 107),
+	papel = Color3.fromRGB(246, 238, 214),
+	suave = Color3.fromRGB(181, 204, 211),
+	oro = Color3.fromRGB(233, 185, 111),
+	menta = Color3.fromRGB(143, 222, 201),
+	hielo = Color3.fromRGB(158, 222, 252),
+	coral = Color3.fromRGB(255, 168, 153),
+	tinta = Color3.fromRGB(17, 39, 53),
+	turquesa = Color3.fromRGB(104, 222, 198),
+	laton = Color3.fromRGB(233, 185, 111),
+	titulo = Enum.Font.Bodoni,
+	lectura = Enum.Font.GothamMedium,
+	negrita = Enum.Font.GothamBold,
+	espacio = 12,
+	cartaNautica = "rbxassetid://108343511012640",
+})
+
 local tinta = Color3.fromRGB(17, 39, 53)
 local papel = Color3.fromRGB(244, 239, 224)
 local suave = Color3.fromRGB(201, 216, 214)

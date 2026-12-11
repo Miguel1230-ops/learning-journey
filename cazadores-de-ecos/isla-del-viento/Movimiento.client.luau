@@ -1,3 +1,6 @@
+-- S7-3 v1
+-- S7-1 v1
+-- S4.5 v1
 -- Controles y movimiento del jugador en la prueba Isla del Viento.
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -35,8 +38,10 @@ for _, nombre in ipairs({ "EnCueva", "EnMolino", "EnEncargoPedernal", "EnFaro", 
 end
 verInterfazIsla()
 
-local objetivo = UI.objetivo(gui)
-local acciones = UI.acciones(gui)
+local Componentes = require(ReplicatedStorage:WaitForChild("UIComponentes"))
+local marcoHUD = Componentes.ContenedorHUD(gui)
+local objetivo = Componentes.Objetivo(marcoHUD)
+local acciones = Componentes.Acciones(marcoHUD)
 
 -- En el salto de Nimbo el HUD de la isla está oculto; plegar sigue disponible en pantalla táctil.
 local controlesFaro = Instance.new("ScreenGui")
@@ -183,7 +188,7 @@ local function iniciarPlaneo(desdeTorre)
 		empujeAlCoronar = if mejorado then 18 else 27,
 	}
 	quitarPlaneador()
-	planeador = Planeadores.crear(mejorado)
+	planeador = Planeadores.crear(mejorado, jugador:GetAttribute("BastonFuria") == true)
 	planeador.inicio = vuelo.inicio
 	planeador.direccion = vuelo.direccion
 	planeador.banco = 0
@@ -379,6 +384,7 @@ local geoda = Color3.fromRGB(194, 161, 244)
 local menta = Color3.fromRGB(142, 225, 201)
 local tinta = Color3.fromRGB(17, 39, 53)
 local guia = Instance.new("BillboardGui")
+-- S5-2 v1
 guia.Name = "DestinoRuta"
 guia.Size = UDim2.fromOffset(42, 46)
 guia.StudsOffsetWorldSpace = Vector3.new(0, 3.7, 0)
@@ -425,6 +431,7 @@ if destino == "Inicio" then
 end
 local function actualizarRuta()
 destino, indicacion = RutaIslas.destino(jugador)
+	guia:SetAttribute("Destino", destino)
 	local simbolo = hito[destino] or "Brujula"
 	if simboloActual ~= simbolo then
 		simboloActual = simbolo
@@ -441,7 +448,7 @@ gui:GetPropertyChangedSignal("Enabled"):Connect(function()
 	if not gui.Enabled then guia.Enabled = false end
 end)
 for _, atributo in {"Cometa", "Vendaval", "Cornisa", "Refugio", "ConsejoGeoda", "Pedernal", "Lucero",
-	"LenteGeoda", "ConsejoLente", "Prisma", "Nimbo", "MejoraPedernal", "EncargoPedernal", "Nivel", "Monedas"} do
+	"LenteGeoda", "ConsejoLente", "Prisma", "Nimbo", "MejoraPedernal", "EncargoPedernal", "MolinoVista", "Nivel", "Monedas"} do
 	jugador:GetAttributeChangedSignal(atributo):Connect(actualizarRuta)
 end
 actualizarRuta()
@@ -469,10 +476,8 @@ RunService.Heartbeat:Connect(function(dt)
 	local hudFaro = jugador.PlayerGui:FindFirstChild("RuinasDelFaroHUD")
 	local enDespegueMolino = destino == "Molino" and distancia < 13
 	local instruccionesPropias = not enDespegueMolino and not (hudFaro and hudFaro.Enabled)
-	local defendiendo = destino == "Inicio" and (fase == "Defensa" or fase == "Rescate" or fase == "Perdido")
 	local corriente = rescatado and enCorriente(true)
-	local titulo = if defendiendo then jugador:GetAttribute("TituloNido") or indicacion[1] else indicacion[1]
-	local pista = if defendiendo then jugador:GetAttribute("PistaNido") or indicacion[2] else indicacion[2]
+	local titulo, pista = RutaIslas.textoActual(destino, indicacion, jugador)
 	local detalle, fraccion
 	if fase == "Defensa" then
 		detalle = ("%d%% de integridad  ·  %d vigías"):format(vida, quedan)
@@ -485,7 +490,10 @@ RunService.Heartbeat:Connect(function(dt)
 		detalle = "Salta para abrir el planeador"
 	end
 	objetivo:visible(instruccionesPropias)
-	if instruccionesPropias then objetivo:actualizar(simboloActual, titulo, pista, detalle, fraccion) end
+	if instruccionesPropias then
+		objetivo:actualizar(simboloActual, titulo, pista, detalle, fraccion,
+			RutaIslas.objetivoCorto(destino, fase), if root then root.Position else nil)
+	end
 	guia.Enabled = instruccionesPropias and guia.Adornee ~= nil and distancia > 8 and fase ~= "Defensa"
 
 	local mando = UIS.PreferredInput == Enum.PreferredInput.Gamepad

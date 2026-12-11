@@ -22,6 +22,7 @@ local llegadaRefugio = Vector3.new(82.4, 23.65, 3.1)
 local jugador
 local visitas = {}
 local aproximaciones = {}
+local ALTURA_RESCATE_FARO = 12
 local turno = 0
 local rastro = false
 local lente = false
@@ -29,6 +30,7 @@ local abierta = false
 local encendido = false
 local angulo = 0
 local girando = false
+local cerrarGiroActivo
 local GIRO_ESPEJO = TweenInfo.new(0.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 
 -- Las señales y los peldaños de Lucero mantienen su propia lógica de visibilidad.
@@ -165,6 +167,7 @@ end
 local function liberarTurno(p)
 	if jugador ~= p then return end
 	turno += 1
+	if cerrarGiroActivo then cerrarGiroActivo() end
 	jugador = nil
 	faro:SetAttribute("TitularExpedicion", nil)
 	for animacion in animaciones do animacion:Cancel() end
@@ -227,9 +230,13 @@ local function abrirCamara()
 	})
 end
 
-local function terminarVisita(p)
+local function cancelarEspera(p)
 	aproximaciones[p] = nil
-	p:SetAttribute("EsperaFaro", nil)
+	if p:GetAttribute("EsperaFaro") then p:SetAttribute("EsperaFaro", nil) end
+end
+
+local function terminarVisita(p)
+	cancelarEspera(p)
 	visitas[p] = nil
 	if jugador == p then liberarTurno(p) end
 	p:SetAttribute("EnFaro", false)
@@ -296,54 +303,83 @@ girar.Triggered:Connect(function(quien)
 	local tono = if siguiente == 1 then oro elseif siguiente == 2 then lila else agua
 	local recorrido = Instance.new("NumberValue")
 	local miTurno = turno
+	local cerrado = false
 	local function dibujarGiro(avance)
-		if turno ~= miTurno then return end
+		if cerrado or turno ~= miTurno then return end
 		local pose = origen:Lerp(destino, avance)
 		espejo:PivotTo(pose)
 		extremoGiro.Position = pose.Position + pose.LookVector * (alcanceInicial + (alcanceFinal - alcanceInicial) * avance)
 	end
+	local luzLinterna, luzVeta, luzNubes = haciaLinterna.Enabled, haciaVeta.Enabled, haciaNubes.Enabled
 	haciaLinterna.Enabled, haciaVeta.Enabled, haciaNubes.Enabled = false, false, false
 	dibujarGiro(0)
 	hazGiro.Enabled = true
 	local cambio = recorrido.Changed:Connect(dibujarGiro)
 	local animacion = animar(recorrido, GIRO_ESPEJO, { Value = 1 })
-	animacion.Completed:Wait()
-	cambio:Disconnect()
-	recorrido:Destroy()
-	if miTurno ~= turno or quien ~= jugador or not avatar(quien) then return end
-	espejo:PivotTo(destino)
-	angulo = siguiente
-	hazGiro.Enabled = false
-	haciaLinterna.Enabled = angulo == 1
-	haciaVeta.Enabled = angulo == 2 or (angulo == 1 and quien:GetAttribute("Prisma") == true)
-	haciaNubes.Enabled = angulo == 3
-	clic:Play()
-	if angulo ~= 3 then
-		destello.Color = tono
-		destello.Brightness = 2.6
-		animar(destello, TweenInfo.new(0.24), { Brightness = 0 })
-	end
-	girando = false
-	faro:SetAttribute("EspejoGirando", false)
-	if quien.Parent ~= Players then
-		return
-	end
-	if angulo == 1 then
-		encenderLinterna()
-		quien:SetAttribute("FaroEncendido", true)
-		anunciar("¡Faro encendido!", if lente then "La luz del faro también puede abrir la cámara."
-			else "El haz llega hasta el molino. La veta violeta esconde otro camino.")
-	elseif angulo == 2 then
-		if lente and encendido then
-			abrirCamara()
-			anunciar("La cámara se abrió", "Sigue la luz violeta hasta el cristal de Prisma.")
-		else
-			anunciar("La veta refleja la luz", if lente then "Enciende la linterna para dar fuerza al haz."
-				else "El anclaje pide la lente que guarda el guardián de la Geoda en su revancha.")
+	local temporizador
+	local function cerrarGiro()
+		if cerrado then return false end
+		cerrado = true
+		cerrarGiroActivo = nil
+		if temporizador then
+			task.cancel(temporizador)
+			temporizador = nil
 		end
-	else
-		anunciar("Luz hacia las nubes", "Vuelve a girar el espejo para apuntar a otra superficie.")
+		cambio:Disconnect()
+		if animacion.PlaybackState ~= Enum.PlaybackState.Completed then
+			animacion:Cancel()
+			if miTurno == turno then
+				espejo:PivotTo(origen)
+				haciaLinterna.Enabled, haciaVeta.Enabled, haciaNubes.Enabled = luzLinterna, luzVeta, luzNubes
+			end
+		end
+		recorrido:Destroy()
+		if miTurno == turno then
+			hazGiro.Enabled = false
+			girando = false
+			faro:SetAttribute("EspejoGirando", false)
+		end
+		return true
 	end
+	cerrarGiroActivo = cerrarGiro
+	animacion.Completed:Once(function(estado)
+		if not cerrarGiro() or estado ~= Enum.PlaybackState.Completed then return end
+		if miTurno ~= turno or quien ~= jugador or not avatar(quien) then return end
+		espejo:PivotTo(destino)
+		angulo = siguiente
+		haciaLinterna.Enabled = angulo == 1
+		haciaVeta.Enabled = angulo == 2 or (angulo == 1 and quien:GetAttribute("Prisma") == true)
+		haciaNubes.Enabled = angulo == 3
+		clic:Play()
+		if angulo ~= 3 then
+			destello.Color = tono
+			destello.Brightness = 2.6
+			animar(destello, TweenInfo.new(0.24), { Brightness = 0 })
+		end
+		if quien.Parent ~= Players then
+			return
+		end
+		if angulo == 1 then
+			encenderLinterna()
+			quien:SetAttribute("FaroEncendido", true)
+			anunciar("¡Faro encendido!", if lente then "La luz del faro también puede abrir la cámara."
+				else "El haz llega hasta el molino. La veta violeta esconde otro camino.")
+		elseif angulo == 2 then
+			if lente and encendido then
+				abrirCamara()
+				anunciar("La cámara se abrió", "Sigue la luz violeta hasta el cristal de Prisma.")
+			else
+				anunciar("La veta refleja la luz", if lente then "Enciende la linterna para dar fuerza al haz."
+					else "El anclaje pide la lente que guarda el guardián de la Geoda en su revancha.")
+			end
+		else
+			anunciar("Luz hacia las nubes", "Vuelve a girar el espejo para apuntar a otra superficie.")
+		end
+	end)
+	temporizador = task.delay(GIRO_ESPEJO.Time + 0.5, function()
+		temporizador = nil
+		cerrarGiro()
+	end)
 end)
 
 recoger.Triggered:Connect(function(quien)
@@ -372,8 +408,8 @@ local function vivoEnRuinas(nuevo)
 end
 
 local function entrar(p)
-	aproximaciones[p] = nil
-	p:SetAttribute("EsperaFaro", nil)
+	if p:GetAttribute("EnEncargoPedernal") then return end
+	cancelarEspera(p)
 	visitas[p] = p.Character
 	if not (p:GetAttribute("Prisma") and p:GetAttribute("FaroEncendido")) then
 		jugador = p
@@ -393,9 +429,14 @@ local function alturaDePie(root, h)
 	return root.Size.Y / 2 + h.HipHeight
 end
 
+local function dentroDeHuellaLosa(relativa)
+	return math.abs(relativa.X) <= losa.Size.X / 2 + 0.8
+		and math.abs(relativa.Z) <= losa.Size.Z / 2 + 0.8
+end
+
 local function pieEnLaIsla(root, h)
 	local relativa = losa.CFrame:PointToObjectSpace(root.Position)
-	if math.abs(relativa.X) > losa.Size.X / 2 + 0.8 or math.abs(relativa.Z) > losa.Size.Z / 2 + 0.8
+	if not dentroDeHuellaLosa(relativa)
 		or relativa.Y < losa.Size.Y / 2 or root.AssemblyLinearVelocity.Y > 3 then
 		return false
 	end
@@ -418,45 +459,76 @@ local rumboVuelo = (llegada.Position - origenVuelo) * Vector3.new(1, 0, 1)
 local ejeVuelo = rumboVuelo.Unit
 local lateralVuelo = ejeVuelo:Cross(Vector3.yAxis)
 
-local function cancelarEspera(p)
-	aproximaciones[p] = nil
-	if p:GetAttribute("EsperaFaro") then p:SetAttribute("EsperaFaro", nil) end
-end
-
 local function devolverAlDespegue(p, root, h)
 	local retorno = origenVuelo + Vector3.yAxis * (alturaDePie(root, h) + .3)
 	mover(root, retorno, llegada.Position)
 	remoto:FireClient(p, "ReintentarLlegada")
 end
 
+local GRACIA_SALIDA_ESPERA = 0.45
+local GRACIA_APOYO_ESPERA = 0.8
+
+local function seguirEnEspera(p, espera, root, h, t)
+	if root.Position.Y < losa.Position.Y - ALTURA_RESCATE_FARO then
+		cancelarEspera(p)
+		devolverAlDespegue(p, root, h)
+		return nil
+	end
+	local relativa = losa.CFrame:PointToObjectSpace(root.Position)
+	local sobreLosa = dentroDeHuellaLosa(relativa)
+		and relativa.Y >= losa.Size.Y / 2 - 1
+		and relativa.Y <= losa.Size.Y / 2 + alturaDePie(root, h) + 10
+	if sobreLosa then
+		espera.fueraDesde = nil
+	else
+		espera.fueraDesde = espera.fueraDesde or t
+		if t - espera.fueraDesde >= GRACIA_SALIDA_ESPERA then
+			cancelarEspera(p)
+			return nil
+		end
+	end
+	-- El apoyo habilita el relevo. Un cuadro sin apoyo no invalida el orden reservado al aterrizar.
+	local listo = sobreLosa and pieEnLaIsla(root, h)
+	espera.sinApoyoDesde = if listo then nil else espera.sinApoyoDesde or t
+	-- Una demora breve conserva prioridad. Si se prolonga, otro jugador apoyado puede entrar.
+	local prioritario = listo or t - espera.sinApoyoDesde < GRACIA_APOYO_ESPERA
+	return espera.orden, listo, prioritario
+end
+
 local function aproximarse(p, root, h, t)
+	local a = aproximaciones[p]
+	if a and a.raiz ~= root then
+		cancelarEspera(p)
+		a = nil
+	end
+	if a and a.estado == "Espera" then
+		return seguirEnEspera(p, a, root, h, t)
+	end
+
 	local desplazamiento = root.Position - origenVuelo
 	local avance = desplazamiento:Dot(ejeVuelo)
 	local deriva = math.abs(desplazamiento:Dot(lateralVuelo))
 	local enTramo = avance >= -3 and avance <= rumboVuelo.Magnitude + llegada.Size.Z * .65
 		and deriva <= math.max(llegada.Size.X / 2 + 6, despegue.Size.X / 2)
 	local planeando = (p:GetAttribute("PlaneoIslaHasta") or 0) > t
-	local a = aproximaciones[p]
-	if a and (a.raiz ~= root or (not a.orden and t > a.limite)) then
+	if a and t > a.limite then
 		cancelarEspera(p)
 		a = nil
 	end
 	if not a then
 		if not enTramo or not (planeando or (avance > 2 and h.FloorMaterial == Enum.Material.Air)) then return nil end
-		a = {raiz = root, planeo = planeando, limite = t + 12}
+		a = {estado = "Aproximacion", raiz = root, planeo = planeando, limite = t + 12}
 		aproximaciones[p] = a
 	end
 	a.planeo = a.planeo or (enTramo and planeando)
 	if a.planeo and enTramo and pieEnLaIsla(root, h) then
-		if not a.orden then
-			secuenciaLlegada += 1
-			a.orden = secuenciaLlegada
-		end
-		return a.orden
-	elseif root.Position.Y < losa.Position.Y - 12 then
+		secuenciaLlegada += 1
+		aproximaciones[p] = {estado = "Espera", raiz = root, orden = secuenciaLlegada}
+		return secuenciaLlegada, true, true
+	elseif root.Position.Y < losa.Position.Y - ALTURA_RESCATE_FARO then
 		cancelarEspera(p)
 		devolverAlDespegue(p, root, h)
-	elseif a.orden or (h.FloorMaterial ~= Enum.Material.Air and (not enTramo or avance < rumboVuelo.Magnitude / 2)) then
+	elseif h.FloorMaterial ~= Enum.Material.Air and (not enTramo or avance < rumboVuelo.Magnitude / 2) then
 		cancelarEspera(p)
 	end
 	return nil
@@ -467,7 +539,10 @@ faro:SetAttribute("RastroRevelado", false)
 faro:SetAttribute("EspejoGirando", false)
 faro:SetAttribute("TitularExpedicion", nil)
 Players.PlayerAdded:Connect(vivoEnRuinas)
-Players.PlayerRemoving:Connect(terminarVisita)
+Players.PlayerRemoving:Connect(function(p)
+	if p == jugador and cerrarGiroActivo then cerrarGiroActivo() end
+	terminarVisita(p)
+end)
 for _, p in Players:GetPlayers() do vivoEnRuinas(p) end
 
 -- Los accesos y las salidas son personales. El servidor valida cada activación;
@@ -482,7 +557,7 @@ local function habilitar(prompt, disponible)
 end
 while task.wait(.05) do
 	local t = reloj()
-	local primero, primerOrden
+	local primero, primerOrden, primeroListo
 	for _, p in Players:GetPlayers() do
 		local root, h = avatar(p)
 		local visita = visitas[p]
@@ -490,7 +565,7 @@ while task.wait(.05) do
 		if visita then
 			if not root or visita ~= p.Character or otraZona or not p:GetAttribute("EnFaro") then
 				terminarVisita(p)
-			elseif root.Position.Y < losa.Position.Y - 12 then
+			elseif root.Position.Y < losa.Position.Y - ALTURA_RESCATE_FARO then
 				terminarVisita(p)
 				devolverAlDespegue(p, root, h)
 			elseif root.Position.Z < losa.Position.Z - losa.Size.Z / 2 - 8
@@ -498,14 +573,14 @@ while task.wait(.05) do
 				terminarVisita(p)
 			end
 		elseif root and p:GetAttribute("ProgresoListo") and p:GetAttribute("Lucero") and not otraZona then
-			local orden = aproximarse(p, root, h, t)
+			local orden, listo, prioritario = aproximarse(p, root, h, t)
 			if orden then
 				if p:GetAttribute("Prisma") and p:GetAttribute("FaroEncendido") then
-					entrar(p)
+					if listo then entrar(p) end
 				else
 					if not p:GetAttribute("EsperaFaro") then p:SetAttribute("EsperaFaro", true) end
-					if not primerOrden or orden < primerOrden then
-						primero, primerOrden = p, orden
+					if prioritario and (not primerOrden or orden < primerOrden) then
+						primero, primerOrden, primeroListo = p, orden, listo
 					end
 				end
 			end
@@ -513,7 +588,7 @@ while task.wait(.05) do
 			cancelarEspera(p)
 		end
 	end
-	if not jugador and primero then entrar(primero) end
+	if not jugador and primeroListo then entrar(primero) end
 	habilitar(girar, jugador ~= nil and rastro and not girando)
 	habilitar(montar, jugador ~= nil and rastro and not lente and jugador:GetAttribute("LenteGeoda") == true)
 	habilitar(recoger, jugador ~= nil and abierta and not jugador:GetAttribute("Prisma"))

@@ -1,3 +1,4 @@
+-- S1-BUG05 v1, S1-BUG06 v1
 local Players = game:GetService("Players")
 local PhysicsService = game:GetService("PhysicsService")
 local isla = workspace:WaitForChild("IslaDelViento")
@@ -16,7 +17,7 @@ for _, hoja in {puente.HojaOeste,puente.HojaEste} do
 end
 local limite = Instance.new("Part")
 limite.Name = "LimiteDePaso"
-limite.Anchored, limite.CanTouch, limite.CanQuery, limite.Transparency = true, false, false, 1
+limite.Anchored, limite.CanTouch, limite.CanQuery, limite.Transparency = true, true, false, 1
 limite.Size = Vector3.new(2,100,130)
 limite.CFrame = CFrame.new(puente.HojaOeste:GetPivot().Position.X + 1.2,30,0)
 limite.CollisionGroup, limite.Parent = cierre, puente
@@ -24,7 +25,39 @@ limite.CollisionGroup, limite.Parent = cierre, puente
 local function tienePaso(p)
 	return p:GetAttribute("VigiasDerrotados") or p:GetAttribute("Cometa")
 end
+local conexiones = {}
+local debounce = {}
+
+local function devolverAInicio(p)
+	local c = p.Character
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if not r then return end
+	c:PivotTo(isla.Inicio.CFrame + Vector3.yAxis * 3.3)
+	r.AssemblyLinearVelocity = Vector3.zero
+end
+
+local function debeDevolver(p)
+	return p:GetAttribute("ProgresoListo")
+		and not tienePaso(p)
+		and not p:GetAttribute("EnCueva")
+		and not p:GetAttribute("EnMolino")
+		and not p:GetAttribute("EnFaro")
+end
+
+limite.Touched:Connect(function(parte)
+	local modelo = parte:FindFirstAncestorOfClass("Model")
+	local p = modelo and Players:GetPlayerFromCharacter(modelo)
+	if not p or not debeDevolver(p) then return end
+	local ahora = os.clock()
+	if (debounce[p] or 0) > ahora then return end
+	debounce[p] = ahora + 0.5
+	devolverAInicio(p)
+end)
+
 local function observar(p)
+	if conexiones[p] then return end
+	local lista = {}
+	conexiones[p] = lista
 	local original = setmetatable({}, {__mode="k"})
 	local enlace
 	local function configurar(obj)
@@ -43,21 +76,30 @@ local function observar(p)
 		enlace=c.DescendantAdded:Connect(configurar)
 		refrescar()
 	end
-	p.CharacterAdded:Connect(personaje)
-	p.CharacterRemoving:Connect(function() if enlace then enlace:Disconnect(); enlace=nil end end)
-	for _,a in {"VigiasDerrotados","Cometa"} do p:GetAttributeChangedSignal(a):Connect(refrescar) end
+	table.insert(lista, p.CharacterAdded:Connect(personaje))
+	table.insert(lista, p.CharacterRemoving:Connect(function() if enlace then enlace:Disconnect(); enlace=nil end end))
+	for _,a in {"VigiasDerrotados","Cometa"} do
+		table.insert(lista, p:GetAttributeChangedSignal(a):Connect(refrescar))
+	end
 	if p.Character then personaje(p.Character) end
 end
 Players.PlayerAdded:Connect(observar)
+Players.PlayerRemoving:Connect(function(p)
+	local lista = conexiones[p]
+	if lista then
+		for _, c in ipairs(lista) do c:Disconnect() end
+		conexiones[p] = nil
+	end
+	debounce[p] = nil
+end)
 for _,p in Players:GetPlayers() do observar(p) end
-while task.wait(.2) do
+while task.wait(1) do
 	for _,p in Players:GetPlayers() do
-		if p:GetAttribute("ProgresoListo") and not tienePaso(p) then
+		if debeDevolver(p) then
 			local c=p.Character
 			local r=c and c:FindFirstChild("HumanoidRootPart")
-			if r and r.Position.X>limite.Position.X+2.5 and not p:GetAttribute("EnCueva") and not p:GetAttribute("EnMolino") and not p:GetAttribute("EnFaro") then
-				c:PivotTo(isla.Inicio.CFrame + Vector3.yAxis*3.3)
-				r.AssemblyLinearVelocity=Vector3.zero
+			if r and r.Position.X>limite.Position.X+2.5 then
+				devolverAInicio(p)
 			end
 		end
 	end

@@ -1,5 +1,13 @@
+-- S7-7 v1
+-- S7-6 v1
+-- S7-3 v1
+-- S7-2 v1
+-- S7-1 v2
+-- S4.5 v1
 local ContextActionService = game:GetService("ContextActionService")
+-- S5-1 v1
 local GuiService = game:GetService("GuiService")
+local TweenService = game:GetService("TweenService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -12,18 +20,22 @@ local Planeadores = require(ReplicatedStorage:WaitForChild("Planeadores"))
 local RutaIslas = require(ReplicatedStorage:WaitForChild("RutaIslas"))
 local UI = require(ReplicatedStorage:WaitForChild("BitacoraUI"))
 local Ecodex = require(ReplicatedStorage:WaitForChild("Ecodex"))
+local GestorConexiones = require(ReplicatedStorage:WaitForChild("GestorConexiones"))
 local Cabecera = require(ReplicatedStorage:WaitForChild("CabeceraExpedicion"))
+local Componentes = require(ReplicatedStorage:WaitForChild("UIComponentes"))
 
-local NOCHE = Color3.fromRGB(14, 24, 37)
-local PANEL = Color3.fromRGB(22, 35, 52)
-local TARJETA = Color3.fromRGB(26, 42, 60)
-local BORDE = Color3.fromRGB(66, 87, 108)
-local PERLA = Color3.fromRGB(250, 248, 237)
-local SUAVE = Color3.fromRGB(194, 210, 225)
-local ORO = Color3.fromRGB(255, 211, 126)
-local MENTA = Color3.fromRGB(142, 243, 209)
-local HIELO = Color3.fromRGB(158, 222, 252)
-local CORAL = Color3.fromRGB(255, 168, 153)
+local Tema = require(ReplicatedStorage:WaitForChild("UITema"))
+local tema = UI.tema
+local NOCHE = Tema.BaseOscura
+local PANEL = Tema.BaseOscura
+local TARJETA = Tema.BotonActivo
+local BORDE = Tema.Carril
+local PERLA = Tema.TextoPrincipal
+local SUAVE = Tema.TextoSecundario
+local ORO = Tema.AcentoOro
+local MENTA = Tema.AcentoTurquesa
+local HIELO = tema.hielo
+local CORAL = tema.coral
 local PRECIO_ESCUDO = 60
 local PRECIO_PLANEADOR = 65
 local ventajaVelocidad = math.round((Planeadores.ajustes(true).velocidad / Planeadores.ajustes(false).velocidad - 1) * 100)
@@ -60,21 +72,26 @@ local function etiqueta(padre, nombre, posicion, medida, texto, color, tamano, n
 		Name = nombre, Position = posicion, Size = medida,
 		BackgroundTransparency = 1, Text = texto, TextColor3 = color,
 		TextSize = tamano, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
-		Font = if negrita then Enum.Font.GothamBold else Enum.Font.GothamMedium,
+		Font = if negrita then tema.negrita else tema.lectura,
 	})
 end
 
 local function boton(padre, nombre, posicion, medida, texto, color)
-	local b = crear("TextButton", padre, {
-		Name = nombre, Position = posicion, Size = medida, BackgroundColor3 = color,
-		Text = texto, TextColor3 = PERLA, TextSize = 14, Font = Enum.Font.GothamBold,
-		BorderSizePixel = 0, TextWrapped = true, Selectable = true,
-	})
-	contorno(b, 10, BORDE)
+	local b = Componentes.BotonBase(padre, nombre, medida, true)
+	b.Position, b.BackgroundColor3 = posicion, color
+	b.Text, b.TextColor3, b.TextSize, b.Font = texto, PERLA, 14, Tema.FuenteFuerte
+	b.TextWrapped, b.Selectable = true, true
 	return b
 end
 
 
+
+local function cartaNautica(padre, posicion, medida, transparencia, escala)
+	return crear("ImageLabel", padre, {
+		Name = "CartaNautica", Position = posicion, Size = medida, BackgroundTransparency = 1,
+		Image = tema.cartaNautica, ImageTransparency = transparencia, ScaleType = escala,
+	})
+end
 
 local function desplazar(padre, nombre)
 	local area = crear("ScrollingFrame", padre, {
@@ -93,15 +110,16 @@ local gui = crear("ScreenGui", playerGui, {
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling, ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets,
 })
 
-local TINTA = Color3.fromRGB(18, 43, 48)
-local TURQUESA = Color3.fromRGB(104, 222, 198)
-local LATON = Color3.fromRGB(240, 189, 96)
+local TINTA = tema.tinta
+local TURQUESA = Tema.AcentoTurquesa
+local LATON = tema.laton
 
 local function degradado(objeto, inicio, fin, angulo)
 	crear("UIGradient", objeto, { Color = ColorSequence.new(inicio, fin), Rotation = angulo })
 end
 
-local cabecera = Cabecera.crear(gui, jugador)
+local marcoHUD = Componentes.ContenedorHUD(gui)
+local cabecera = Cabecera.crear(marcoHUD, jugador)
 local progreso, aviso = cabecera.progreso, cabecera.aviso
 
 local menu = marco(gui, "Menu", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), NOCHE)
@@ -113,12 +131,32 @@ local fondo = crear("TextButton", menu, {
 	BackgroundTransparency = 0.29, BorderSizePixel = 0, Text = "", AutoButtonColor = false,
 	Selectable = false,
 })
-local panel = marco(menu, "Panel", UDim2.fromScale(0.5, 0.5), UDim2.new(1, -24, 1, -26), NOCHE)
+local panel = Componentes.PanelBase(menu, "Panel", UDim2.new(1, -24, 1, -26))
+panel.Position = UDim2.fromScale(.5, .5)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Active = true
 panel.ZIndex = 2
-contorno(panel, 17, BORDE)
-crear("UISizeConstraint", panel, { MaxSize = Vector2.new(836, 500) })
+crear("UISizeConstraint", panel, { MaxSize = Vector2.new(836, 530) })
+local transicion = marco(panel, "TransicionPestana", UDim2.fromOffset(11, 117), UDim2.new(1, -22, 1, -128), NOCHE)
+transicion.ZIndex = 8
+transicion.Interactable = false
+transicion.BackgroundTransparency = 1
+local animacionPestana, pestanaAnterior
+local function mostrarTransicion(pestana)
+	if pestanaAnterior == pestana then return end
+	pestanaAnterior = pestana
+	if animacionPestana then
+		animacionPestana:Cancel()
+		animacionPestana = nil
+	end
+	transicion.BackgroundTransparency = 1
+	if not pestana or GuiService.ReducedMotionEnabled then return end
+	transicion.BackgroundTransparency = .56
+	animacionPestana = TweenService:Create(transicion, TweenInfo.new(.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		BackgroundTransparency = 1,
+	})
+	animacionPestana:Play()
+end
 local titulo = etiqueta(panel, "Titulo", UDim2.fromOffset(17, 10), UDim2.new(1, -82, 0, 32), "", PERLA, 23, true)
 local subtitulo = etiqueta(panel, "Subtitulo", UDim2.fromOffset(17, 44), UDim2.new(1, -82, 0, 22), "", SUAVE, 13, false)
 local cerrar = boton(panel, "Cerrar", UDim2.new(1, -58, 0, 12), UDim2.fromOffset(44, 44), "×", TARJETA)
@@ -144,7 +182,7 @@ local function construirDialogo()
 	marco(insignia, "Pie", UDim2.fromOffset(10, 25), UDim2.fromOffset(12, 2), LATON)
 	local nombre = etiqueta(base, "Nombre", UDim2.fromOffset(57, 11), UDim2.new(1, -120, 0, 33),
 		"Farero del Viento", ORO, 20, true)
-	nombre.Font = Enum.Font.Bodoni
+	nombre.Font = tema.titulo
 	local frase = etiqueta(base, "Frase", UDim2.fromOffset(17, 52), UDim2.new(0.54, -29, 1, -64), "", PERLA, 16, false)
 	frase.TextYAlignment = Enum.TextYAlignment.Top
 	local opciones = marco(base, "Respuestas", UDim2.new(0.54, 0, 0, 52), UDim2.new(0.46, -15, 1, -64), TINTA)
@@ -168,18 +206,271 @@ end
 local dialogo, fraseFarero, temaFaro, temaMejoras, seguirSenal, volverDeSenal, despedir = construirDialogo()
 
 
-local verEcos = boton(panel, "VerEcos", UDim2.fromOffset(15, 69), UDim2.new(0.5, -20, 0, 39),
+local verEcos = boton(panel, "VerEcos", UDim2.fromOffset(15, 69), UDim2.new(1/4, -15, 0, 39),
 	"Ecodex", TARJETA)
-local verPlaneadores = boton(panel, "VerPlaneadores", UDim2.new(0.5, 5, 0, 69), UDim2.new(0.5, -20, 0, 39),
-	"Planeadores", TARJETA)
+local verPlaneadores = boton(panel, "VerPlaneadores", UDim2.new(1/4, 10, 0, 69), UDim2.new(1/4, -15, 0, 39),
+	"Equipo", TARJETA)
+local verConsumibles = boton(panel, "VerConsumibles", UDim2.new(1/2, 5, 0, 69), UDim2.new(1/4, -15, 0, 39),
+	"Consumibles", TARJETA)
+local consumibles = {
+	seleccionada = false,
+	gestor = GestorConexiones.nuevo("QA_ConexionesConsumibles"),
+}
+do
+	local remotoCompra = ReplicatedStorage:WaitForChild("ComprarConsumible")
+	local tarjetas = {}
+	local comprando = false
+	local mensajeDeCompra = {
+		StackLleno = "Ya tienes la carga máxima.",
+		MonedasInsuficientes = "Te faltan monedas.",
+		ProgresoNoListo = "El progreso aún se está cargando.",
+		Comprando = "Espera a que termine la compra.",
+		NoDisponible = "Este consumible aún no está disponible.",
+		GuardadoNoDisponible = "No se pudo guardar la compra. Inténtalo de nuevo.",
+	}
+	local area = desplazar(panel, "Consumibles")
+	area.Visible = false
+	crear("UIListLayout", area, { Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder })
+	for orden, def in ipairs({
+		{ id = "PocionResonancia", nombre = "Poción de Resonancia", icono = "Chispa", tono = ORO,
+			precio = 15, maximo = 3, efecto = "+50% de daño. Absorbe el quinto golpe." },
+		{ id = "CristalRefuerzo", nombre = "Cristal de Vida", icono = "Geoda", tono = MENTA,
+			precio = 20, maximo = 1, efecto = "+50 HP durante un combate." },
+		{ id = "TonicoVelocidad", nombre = "Tónico de Velocidad", icono = "Viento", tono = HIELO,
+			precio = 12, maximo = 3, efecto = "+30% de velocidad durante 30 s.", detalle = "Tecla T · Renovable sin acumular." },
+		{ id = "AmuletoRetorno", nombre = "Amuleto de Retorno", icono = "Brujula", tono = ORO,
+			precio = 10, maximo = 5, efecto = "Regresa al inicio del archipiélago.", detalle = "Tecla G · Solo fuera de combate." },
+	}) do
+		local ficha = Componentes.PanelBase(area, def.id, UDim2.new(1, -2, 0, 160))
+		ficha.LayoutOrder = orden
+		contorno(ficha, 12, BORDE)
+		local sello = marco(ficha, "Sello", UDim2.fromOffset(12, 11), UDim2.fromOffset(44, 44), NOCHE)
+		contorno(sello, 7, def.tono)
+		cartaNautica(sello, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), .18, Enum.ScaleType.Fit)
+		UI.icono(sello, def.icono, 24, def.tono, UDim2.fromOffset(10, 10))
+		etiqueta(ficha, "Nombre", UDim2.fromOffset(66, 7), UDim2.new(1, -78, 0, 48), def.nombre, PERLA, 17, true)
+		etiqueta(ficha, "Efecto", UDim2.fromOffset(12, 62), UDim2.new(1, -24, 0, 50), def.efecto, SUAVE, 12, false)
+		def.cargas = etiqueta(ficha, "Cargas", UDim2.fromOffset(12, 110), UDim2.new(1, -126, 0, 21), "", def.tono, 12, true)
+		def.estado = etiqueta(ficha, "Estado", UDim2.fromOffset(12, 128),
+			UDim2.new(1, -126, 0, 28), "", SUAVE, 12, false)
+		def.boton = boton(ficha, "Comprar", UDim2.new(1, -105, 0, 108), UDim2.fromOffset(93, 44), "Comprar", MENTA)
+		def.boton.TextColor3 = NOCHE
+		def.boton.NextSelectionUp = verConsumibles
+		tarjetas[orden] = def
+	end
+	tarjetas[1].boton.NextSelectionDown = tarjetas[2].boton
+
+	local function dibujar()
+		local listo = jugador:GetAttribute("ProgresoListo") == true
+		local monedas = jugador:GetAttribute("Monedas") or 0
+		for _, tarjeta in ipairs(tarjetas) do
+			local cargas = jugador:GetAttribute(tarjeta.id .. "Cargas") or 0
+			local disponible = listo and monedas >= tarjeta.precio and cargas < tarjeta.maximo and not comprando
+			tarjeta.cargas.Text = ("%d monedas   ·   Cargas %d/%d"):format(tarjeta.precio, cargas, tarjeta.maximo)
+			tarjeta.boton.Active = disponible
+			tarjeta.boton.Selectable = disponible
+			tarjeta.boton.BackgroundColor3 = if disponible then MENTA else BORDE
+			tarjeta.estado.Text = if tarjeta.respuesta then tarjeta.respuesta
+				elseif not listo then mensajeDeCompra.ProgresoNoListo
+				elseif cargas >= tarjeta.maximo then mensajeDeCompra.StackLleno
+				elseif monedas < tarjeta.precio then mensajeDeCompra.MonedasInsuficientes
+				else tarjeta.detalle or ""
+		end
+		verConsumibles.NextSelectionDown = if tarjetas[1].boton.Selectable then tarjetas[1].boton
+			elseif tarjetas[2].boton.Selectable then tarjetas[2].boton else nil
+		tarjetas[2].boton.NextSelectionUp = if tarjetas[1].boton.Selectable then tarjetas[1].boton else verConsumibles
+	end
+
+	function consumibles.mostrar(visible)
+		if area.Visible == visible then return end
+		area.Visible = visible
+		if not visible then
+			consumibles.gestor:limpiar()
+			return
+		end
+		for _, tarjeta in ipairs(tarjetas) do
+			tarjeta.respuesta = nil
+			local conexionCompra
+			conexionCompra = consumibles.gestor:conectar(tarjeta.boton.Activated, function()
+				if not tarjeta.boton.Active or comprando then return end
+				comprando = true
+				tarjeta.respuesta = "Confirmando compra…"
+				dibujar()
+				local llamado, ok, motivo = pcall(remotoCompra.InvokeServer, remotoCompra, tarjeta.id)
+				comprando = false
+				if conexionCompra.Connected then
+					tarjeta.respuesta = if llamado and ok then "Compra confirmada."
+						else mensajeDeCompra[if llamado then motivo else "GuardadoNoDisponible"] or "No se pudo completar la compra."
+				end
+				if area.Visible then dibujar() end
+			end)
+		end
+		dibujar()
+		for _, nombre in ipairs({"ProgresoListo", "Monedas", "PocionResonanciaCargas", "CristalRefuerzoCargas", "TonicoVelocidadCargas", "AmuletoRetornoCargas"}) do
+			consumibles.gestor:conectar(jugador:GetAttributeChangedSignal(nombre), dibujar)
+		end
+	end
+end
+
+-- S4-6 v1
+local verEntrenamiento = boton(panel, "VerEntrenamiento", UDim2.new(3/4, 0, 0, 69), UDim2.new(1/4, -15, 0, 39), "Entrenamiento", TARJETA)
+verEntrenamiento.Visible = true
+-- S5-2 v1
+local verProgreso = boton(panel, "VerProgreso", UDim2.fromOffset(0, 0), UDim2.fromOffset(0, 44), "Progreso", TARJETA)
+local guiaProgreso = desplazar(panel, "GuiaProgreso")
+guiaProgreso.Visible = false
+crear("UIListLayout", guiaProgreso, {Padding = UDim.new(0, tema.espacio), SortOrder = Enum.SortOrder.LayoutOrder})
+local viendoProgreso = false
+local function fichaGuia(orden, nombre, encabezado, alto)
+	local ficha = marco(guiaProgreso, nombre .. "Ficha", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, alto), TARJETA)
+	ficha.LayoutOrder = orden
+	contorno(ficha, 10, BORDE)
+	local titulo = etiqueta(ficha, "Encabezado", UDim2.fromOffset(14, 7), UDim2.new(1, -28, 0, 23), encabezado, LATON, 14, true)
+	titulo.TextYAlignment = Enum.TextYAlignment.Top
+	local cuerpo = etiqueta(ficha, nombre, UDim2.fromOffset(14, 33), UDim2.new(1, -28, 1, -42), "", PERLA, 15, false)
+	cuerpo.TextYAlignment = Enum.TextYAlignment.Top
+	return cuerpo
+end
+local objetivoGuia = fichaGuia(1, "ObjetivoActual", "Qué hacer ahora", 122)
+local hitoGuia = fichaGuia(2, "SiguienteHito", "Qué desbloqueas después", 97)
+local resumenGuia = fichaGuia(3, "ResumenPerfil", "Tu progreso", 157)
+
+local function actualizarGuia()
+	if not guiaProgreso.Visible then return end
+	if jugador:GetAttribute("ProgresoListo") ~= true then
+		objetivoGuia.Text = "Cargando tu progreso…"
+		hitoGuia.Text, resumenGuia.Text = "", ""
+		return
+	end
+	local destino, indicacion = RutaIslas.destino(jugador)
+	local titulo, pista = RutaIslas.textoActual(destino, indicacion, jugador)
+	objetivoGuia.Text = titulo .. "\n" .. pista
+	hitoGuia.Text = RutaIslas.siguienteHito(destino, jugador)
+	local function nivelDe(nombre)
+		return jugador:GetAttribute(nombre .. "Nivel") or 0
+	end
+	resumenGuia.Text = ("Nivel %d   ·   %d monedas\n%d/%d XP para el próximo nivel\nVitalidad %d   ·   Fuerza %d\nAgilidad %d   ·   Resonancia %d\nSuerte %d"):format(
+		jugador:GetAttribute("Nivel") or 1, jugador:GetAttribute("Monedas") or 0,
+		jugador:GetAttribute("XpNivel") or 0, jugador:GetAttribute("XpMeta") or 100,
+		nivelDe("Vitalidad"), nivelDe("Fuerza"), nivelDe("Agilidad"), nivelDe("Resonancia"), nivelDe("Suerte"))
+end
+
+local pestanas = {verEcos, verPlaneadores, verConsumibles, verEntrenamiento, verProgreso}
+for i, pestana in ipairs(pestanas) do
+	pestana.TextScaled = true
+	pestana.TextWrapped = false
+	pestana.AutoButtonColor = false
+	pestana.NextSelectionLeft = pestanas[i - 1]
+	pestana.NextSelectionRight = pestanas[i + 1]
+	crear("UITextSizeConstraint", pestana, {MinTextSize = 9, MaxTextSize = 14})
+	crear("UIPadding", pestana, {PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2)})
+end
+local entrenamiento = {
+	seleccionada = false,
+	gestor = GestorConexiones.nuevo("QA_ConexionesEntrenamiento"),
+}
+do
+	local remotoMejora = ReplicatedStorage:WaitForChild("MejorarStat")
+	local area = desplazar(panel, "Entrenamiento")
+	area.Visible = false
+	crear("UIListLayout", area, { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder })
+	local filas = {}
+	local mejorando = false
+	for orden, def in ipairs({
+		{ id = "Vitalidad",  nombre = "Vitalidad",  unidad = "HP",          precioBase = 20, nivelMax = 10, bono = 10 },
+		{ id = "Fuerza",     nombre = "Fuerza",     unidad = "% crítico",   precioBase = 30, nivelMax = 10, bono = 2 },
+		{ id = "Agilidad",   nombre = "Agilidad",   unidad = "% velocidad", precioBase = 25, nivelMax = 10, bono = 3 },
+		{ id = "Resonancia", nombre = "Resonancia", unidad = "% escudo",    precioBase = 35, nivelMax = 5,  bono = 5 },
+		{ id = "Suerte",     nombre = "Suerte",     unidad = "puntos a Raro",     precioBase = 40, nivelMax = 5,  bono = 2 },
+	}) do
+		local ficha = marco(area, def.id, UDim2.fromOffset(0, 0), UDim2.new(1, -2, 0, 106), TARJETA)
+		ficha.LayoutOrder = orden
+		contorno(ficha, 12, BORDE)
+		local arte = cartaNautica(ficha, UDim2.new(1, -104, 0, 5), UDim2.fromOffset(93, 49), .58, Enum.ScaleType.Fit)
+		arte.ClipsDescendants = true
+		etiqueta(ficha, "Nombre", UDim2.fromOffset(12, 7), UDim2.new(1, -120, 0, 22), def.nombre, PERLA, 17, true)
+		def.nivelTxt = etiqueta(ficha, "Nivel", UDim2.fromOffset(12, 32), UDim2.new(1, -126, 0, 16), "", ORO, 12, true)
+		local pista = marco(ficha, "PistaNivel", UDim2.fromOffset(12, 50), UDim2.new(1, -126, 0, 3), NOCHE)
+		def.avance = marco(pista, "Relleno", UDim2.fromOffset(0, 0), UDim2.fromScale(0, 1), MENTA)
+		def.bonoTxt = etiqueta(ficha, "Bono", UDim2.fromOffset(12, 56), UDim2.new(1, -126, 0, 42), "", SUAVE, 12, false)
+		def.boton = boton(ficha, "Mejorar", UDim2.new(1, -105, 0, 50), UDim2.fromOffset(93, 44), "Mejorar", MENTA)
+		def.boton.TextColor3 = NOCHE
+		filas[orden] = def
+	end
+
+	local function dibujarEntrenamiento()
+		local listo = jugador:GetAttribute("ProgresoListo") == true
+		local monedas = jugador:GetAttribute("Monedas") or 0
+		for _, f in ipairs(filas) do
+			local nivel = jugador:GetAttribute(f.id .. "Nivel") or 0
+			local maxNivel = nivel >= f.nivelMax
+			local coste = if maxNivel then nil else f.precioBase * (nivel + 1)
+			local actual = nivel * f.bono
+			local siguiente = (nivel + 1) * f.bono
+			f.nivelTxt.Text = ("Nivel %d/%d"):format(nivel, f.nivelMax)
+			f.avance.Size = UDim2.fromScale(math.clamp(nivel / f.nivelMax, 0, 1), 1)
+			if maxNivel then
+				f.bonoTxt.Text = ("Actual: +%d %s · Máximo"):format(actual, f.unidad)
+				f.boton.Text = "Máx"
+			else
+				f.bonoTxt.Text = ("Actual: +%d %s → Siguiente: +%d %s · %d monedas"):format(actual, f.unidad, siguiente, f.unidad, coste)
+				f.boton.Text = ("Mejorar (%d)"):format(coste)
+			end
+			local disponible = listo and coste ~= nil and monedas >= coste and not mejorando
+				and remotoMejora:GetAttribute(f.id .. "Vendible") == true
+			if remotoMejora:GetAttribute(f.id .. "Vendible") ~= true then f.boton.Text = "No disponible" end
+			f.boton.Active = disponible
+			f.boton.Selectable = disponible
+			f.boton.BackgroundColor3 = if disponible then MENTA else BORDE
+		end
+		verEntrenamiento.NextSelectionDown = nil
+		for _, f in ipairs(filas) do
+			if f.boton.Selectable then
+				verEntrenamiento.NextSelectionDown = f.boton
+				break
+			end
+		end
+	end
+
+	function entrenamiento.mostrar(visible)
+		if area.Visible == visible then return end
+		area.Visible = visible
+		if not visible then
+			entrenamiento.gestor:limpiar()
+			return
+		end
+		for _, f in ipairs(filas) do
+			f.boton.NextSelectionUp = verEntrenamiento
+			entrenamiento.gestor:conectar(remotoMejora:GetAttributeChangedSignal(f.id .. "Vendible"), dibujarEntrenamiento)
+			entrenamiento.gestor:conectar(f.boton.Activated, function()
+				if not f.boton.Active or mejorando then return end
+				mejorando = true
+				dibujarEntrenamiento()
+				pcall(remotoMejora.InvokeServer, remotoMejora, { stat = f.id })
+				mejorando = false
+				if area.Visible then dibujarEntrenamiento() end
+			end)
+		end
+		dibujarEntrenamiento()
+		for _, nombre in ipairs({"ProgresoListo", "Monedas", "VitalidadNivel", "FuerzaNivel", "AgilidadNivel", "ResonanciaNivel", "SuerteNivel"}) do
+			entrenamiento.gestor:conectar(jugador:GetAttributeChangedSignal(nombre), dibujarEntrenamiento)
+		end
+	end
+end
+
 local inventario = desplazar(panel, "Inventario")
 local album = Ecodex.crear(inventario, jugador)
 album.botones[1].NextSelectionUp = verEcos
 verEcos.NextSelectionDown = album.botones[1]
 
 local equipo = desplazar(panel, "Planeadores")
+local estiloBaston = { pendiente = false }
+estiloBaston.boton = boton(panel, "EstiloBaston", UDim2.fromOffset(15, 113), UDim2.new(1, -30, 0, 44),
+	"Estilo del bastón: Clásico", TARJETA)
+estiloBaston.boton.Visible = false
+estiloBaston.boton.NextSelectionUp = verPlaneadores
 local gridEquipo = crear("UIGridLayout", equipo, {
-	CellPadding = UDim2.fromOffset(12, 12), CellSize = UDim2.fromOffset(260, 250),
+	CellPadding = UDim2.fromOffset(tema.espacio, tema.espacio), CellSize = UDim2.fromOffset(260, 250),
 	FillDirectionMaxCells = 2, SortOrder = Enum.SortOrder.LayoutOrder,
 })
 local fichasPlaneadores = {}
@@ -187,18 +478,22 @@ for orden, datos in ipairs({
 	{ nombre = "Básico", id = "Basico", color = ORO },
 	{ nombre = "Avanzado", id = "Avanzado", color = MENTA },
 }) do
-	local ficha = marco(equipo, datos.id, UDim2.fromOffset(0, 0), UDim2.fromOffset(260, 250), TARJETA)
+	local ficha = Componentes.PanelBase(equipo, datos.id, UDim2.fromOffset(260, 250))
 	ficha.Visible = datos.id == "Basico"
 	ficha.LayoutOrder = orden
 	contorno(ficha, 13, datos.color)
+	local lamina = marco(ficha, "Lamina", UDim2.fromOffset(10, 10), UDim2.new(1, -20, 0, 121), NOCHE)
+	contorno(lamina, 8, BORDE)
+	cartaNautica(lamina, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), .12, Enum.ScaleType.Fit)
 	local retrato = crear("ViewportFrame", ficha, {
-		Name = "Retrato", Position = UDim2.fromOffset(10, 10), Size = UDim2.new(1, -20, 0, 121),
-		BackgroundColor3 = NOCHE, BorderSizePixel = 0, Ambient = Color3.fromRGB(187, 202, 218),
+		Name = "Retrato", Position = lamina.Position, Size = lamina.Size,
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2, Ambient = Color3.fromRGB(187, 202, 218),
 		LightColor = PERLA, LightDirection = Vector3.new(0.35, -1, -0.5),
 	})
 	crear("UICorner", retrato, { CornerRadius = UDim.new(0, 9) })
 	etiqueta(ficha, "Nombre", UDim2.fromOffset(12, 137), UDim2.new(1, -24, 0, 25),
-		"Planeador " .. datos.nombre, PERLA, 16, true)
+		"Planeador " .. datos.nombre, PERLA, 18, true)
+	ficha.Nombre.Font = tema.titulo
 	local estado = etiqueta(ficha, "Estado", UDim2.fromOffset(12, 197), UDim2.new(1, -24, 0, 43),
 		"", datos.color, 13, true)
 	local detalle = etiqueta(ficha, "Detalle", UDim2.fromOffset(12, 161), UDim2.new(1, -24, 0, 35),
@@ -347,16 +642,44 @@ end
 
 
 
+local function dibujarEstiloBaston()
+	local mostrar = equipo.Visible and jugador:GetAttribute("BastonFuria") == true
+	local botonEstilo = estiloBaston.boton
+	botonEstilo.Visible = mostrar
+	botonEstilo.Active = mostrar and jugador:GetAttribute("ProgresoListo") == true and not estiloBaston.pendiente
+	botonEstilo.Selectable = botonEstilo.Active
+	local furia = jugador:GetAttribute("BastonEstilo") == "Furia"
+	botonEstilo.Text = if estiloBaston.pendiente then "Guardando estilo…"
+		else "Estilo del bastón: " .. (if furia then "Furia" else "Clásico")
+	botonEstilo.TextColor3 = if furia then CORAL else PERLA
+	equipo.Position = UDim2.fromOffset(13, if mostrar then 163 else 120)
+	equipo.Size = UDim2.new(1, -26, 1, if mostrar then -175 else -132)
+	verPlaneadores.NextSelectionDown = if botonEstilo.Selectable then botonEstilo else nil
+end
+
+local conexionesPlaneadores = GestorConexiones.nuevo("QA_ConexionesPlaneadores")
+local varianteRetratosConectada
+
+local function limpiarRetratosPlaneadores()
+	conexionesPlaneadores:limpiar()
+	varianteRetratosConectada = nil
+end
+
 local function dibujarPlaneadores()
 	local tengoBasico = jugador:GetAttribute("Cometa") == true
 	local tengoAvanzado = jugador:GetAttribute("PlaneadorAvanzado") == true
+	local conectarRetratos = varianteRetratosConectada ~= tengoAvanzado
+	if conectarRetratos then
+		if varianteRetratosConectada ~= nil then conexionesPlaneadores:limpiar() end
+		varianteRetratosConectada = tengoAvanzado
+	end
 	for orden, ficha in ipairs(fichasPlaneadores) do
 		local avanzado = orden == 2
 		ficha.tarjeta.Visible = not avanzado or tengoAvanzado
 		if not ficha.tarjeta.Visible then
 			continue
 		end
-		if not ficha.retrato.CurrentCamera then
+		if not ficha.encuadrar then
 			local rig = Planeadores.crear(avanzado)
 			Planeadores.colocar(rig, Vector3.zero, -Vector3.zAxis, 1, 0)
 			local mundo = crear("WorldModel", ficha.retrato, {})
@@ -365,15 +688,17 @@ local function dibujarPlaneadores()
 			local centro, medida = rig.modelo:GetBoundingBox()
 			local foco = centro.Position + Vector3.yAxis * 0.35
 			local camara = crear("Camera", ficha.retrato, { FieldOfView = 38 })
-			local function encuadrar()
+			ficha.encuadrar = function()
 				local tam = ficha.retrato.AbsoluteSize
 				local aspecto = math.max(0.5, tam.X / math.max(1, tam.Y))
 				local distancia = math.max(medida.X / aspecto, medida.Z) * 1.55 + 0.6
 				camara.CFrame = CFrame.lookAt(foco + Vector3.new(0, 0.93, -0.37).Unit * distancia, foco)
 			end
-			encuadrar()
-			ficha.retrato:GetPropertyChangedSignal("AbsoluteSize"):Connect(encuadrar)
 			ficha.retrato.CurrentCamera = camara
+		end
+		if conectarRetratos then
+			ficha.encuadrar()
+			conexionesPlaneadores:conectar(ficha.retrato:GetPropertyChangedSignal("AbsoluteSize"), ficha.encuadrar)
 		end
 		local obtenido = if avanzado then tengoAvanzado else tengoBasico
 		local equipado = obtenido and ficha.id == (jugador:GetAttribute("PlaneadorEquipado") or "Basico")
@@ -480,25 +805,46 @@ local function actualizarPanel()
 	panel.BackgroundColor3 = if intercambio then TINTA else NOCHE
 	dialogo.Visible = conversacion
 	fondo.BackgroundTransparency = if conversacion then 0.90 else 0.29
-	inventario.Visible = coleccion and not viendoPlaneadores
-	equipo.Visible = coleccion and viendoPlaneadores
-	verEcos.Visible = coleccion
-	verPlaneadores.Visible = coleccion
-	verEcos.BackgroundColor3 = if viendoPlaneadores then TARJETA else TURQUESA
-	verPlaneadores.BackgroundColor3 = if viendoPlaneadores then TURQUESA else TARJETA
-	verEcos.TextColor3 = if viendoPlaneadores then PERLA else NOCHE
-	verPlaneadores.TextColor3 = if viendoPlaneadores then NOCHE else PERLA
+	local verEncuentros = coleccion and not consumibles.seleccionada and not entrenamiento.seleccionada and not viendoProgreso
+	inventario.Visible = verEncuentros and not viendoPlaneadores
+	equipo.Visible = verEncuentros and viendoPlaneadores
+	if varianteRetratosConectada ~= nil and not (menu.Visible and equipo.Visible) then
+		limpiarRetratosPlaneadores()
+	end
+	dibujarEstiloBaston()
+	consumibles.mostrar(coleccion and menu.Visible and consumibles.seleccionada)
+	entrenamiento.mostrar(coleccion and menu.Visible and entrenamiento.seleccionada)
+	guiaProgreso.Visible = coleccion and menu.Visible and viendoProgreso
+	actualizarGuia()
+	local pestanaActiva
+	if coleccion and menu.Visible then
+		pestanaActiva = if viendoProgreso then verProgreso elseif entrenamiento.seleccionada then verEntrenamiento
+			elseif consumibles.seleccionada then verConsumibles
+			elseif viendoPlaneadores then verPlaneadores else verEcos
+	end
+	for _, pestana in ipairs(pestanas) do
+		pestana.Visible = coleccion
+		pestana.BackgroundColor3 = if pestana == pestanaActiva then TURQUESA else TARJETA
+		pestana.TextColor3 = if pestana == pestanaActiva then NOCHE else PERLA
+	end
+	mostrarTransicion(pestanaActiva)
 	tienda.Visible = intercambio
 	volverDeTienda.Visible = intercambio
 	palabrasFarero.Visible = intercambio
 	titulo.Text = if coleccion then "Mochila" else "Taller del Farero"
-	titulo.Font = Enum.Font.Bodoni
+	titulo.Font = tema.titulo
 	titulo.Size = UDim2.new(1, if intercambio then -169 else -82, 0, 32)
 	if coleccion then
 		subtitulo.TextColor3 = SUAVE
-		if viendoPlaneadores then
-			dibujarPlaneadores()
-			subtitulo.Text = respuestaFarero or (if not jugador:GetAttribute("ProgresoListo") then "Cargando el equipo…"
+		if viendoProgreso then
+			subtitulo.Text = "Guía del archipiélago"
+		elseif entrenamiento.seleccionada then
+			subtitulo.Text = "Entrenamiento"
+		elseif consumibles.seleccionada then
+			subtitulo.Text = "Consumibles"
+		elseif viendoPlaneadores then
+			if menu.Visible then dibujarPlaneadores() end
+			subtitulo.Text = estiloBaston.respuesta or respuestaFarero or (if not jugador:GetAttribute("ProgresoListo") then "Cargando el equipo…"
 				elseif jugador:GetAttribute("PlaneadorEquipado") == "Avanzado" then "Equipado · Planeador avanzado"
 				elseif jugador:GetAttribute("Cometa") then "Equipado · Planeador básico"
 				else "Rescata a Cometa para equipar tu primer planeador.")
@@ -586,10 +932,13 @@ local function recuperarVista()
 	end
 end
 
+local modalS7
+
 local function abrir(destino, conFarero)
 	if ocupado() then
 		return
 	end
+	if modalS7 then modalS7.cerrar() end
 	if not menu.Visible then
 		seleccionAnterior = GuiService.SelectedObject
 	end
@@ -616,7 +965,9 @@ local function abrir(destino, conFarero)
 		GuiService.SelectedObject = if destino == "Dialogo" then temaFaro
 			elseif destino == "Mejoras" then volverDeTienda
 			elseif destino == "SenalFaro" and seguirSenal.Active then seguirSenal
-			elseif destino == "SenalFaro" then volverDeSenal elseif viendoPlaneadores then verPlaneadores else verEcos
+			elseif destino == "SenalFaro" then volverDeSenal
+			elseif viendoProgreso then verProgreso elseif entrenamiento.seleccionada then verEntrenamiento
+			elseif consumibles.seleccionada then verConsumibles elseif viendoPlaneadores then verPlaneadores else verEcos
 	end
 end
 
@@ -625,6 +976,11 @@ local function cerrarPanel()
 		return
 	end
 	menu.Visible = false
+	mostrarTransicion(nil)
+	consumibles.mostrar(false)
+	entrenamiento.mostrar(false)
+	guiaProgreso.Visible = false
+	limpiarRetratosPlaneadores()
 	jugador:SetAttribute("BitacoraAbierta", false)
 
 	recuperarVista()
@@ -646,11 +1002,20 @@ end
 
 local function adaptar()
 	local ancho = menu.AbsoluteSize.X
-	cabecera.adaptar(ancho)
+	cabecera.adaptar(marcoHUD.AbsoluteSize.X)
+	local anchoPanel = panel.AbsoluteSize.X
+	local largoPestana = math.max(0, math.floor((anchoPanel - 30 - (#pestanas - 1) * 5) / #pestanas))
+	verConsumibles.Text = if largoPestana < 85 then "Objetos" else "Consumibles"
+	verEntrenamiento.Text = if largoPestana < 85 then "Entrena" else "Entrenamiento"
+	for i, pestana in ipairs(pestanas) do
+		pestana.Position = UDim2.fromOffset(15 + (i - 1) * (largoPestana + 5), 69)
+		pestana.Size = UDim2.fromOffset(largoPestana, 44)
+		if pestana == verProgreso then pestana.TextSize = if anchoPanel < 420 then 11 else 13 end
+	end
 	local anchoEquipo = equipo.AbsoluteSize.X - 11
 	local columnasEquipo = if anchoEquipo >= 430 then 2 else 1
 	gridEquipo.FillDirectionMaxCells = columnasEquipo
-	gridEquipo.CellSize = UDim2.fromOffset(math.max(0, math.floor((anchoEquipo - (columnasEquipo - 1) * 12) / columnasEquipo)), 250)
+	gridEquipo.CellSize = UDim2.fromOffset(math.max(0, math.floor((anchoEquipo - (columnasEquipo - 1) * tema.espacio) / columnasEquipo)), 250)
 	local anchoTienda = tienda.AbsoluteSize.X - 11
 	local ladoALado = anchoTienda >= 575
 	contenido.Size = UDim2.new(1, -11, 0, if ladoALado then 216 else 443)
@@ -702,10 +1067,20 @@ local function pedir(accion)
 	remoto:FireServer(accion, numeroSolicitud)
 end
 
-cabecera.boton.Activated:Connect(alternar)
+if script:GetAttribute("PrototipoBitacoraS7") then
+	local Modal = require(ReplicatedStorage:WaitForChild("BitacoraModal"))
+	modalS7 = Modal.crear(jugador, cabecera.boton, function()
+		return progreso.Visible and not menu.Visible and not ocupado() and not GuiService.MenuIsOpen
+	end)
+else
+	cabecera.boton.Activated:Connect(alternar)
+end
 cabecera.abrirFicha.Activated:Connect(function()
 	if ocupado() then return end
+	entrenamiento.seleccionada = false
+	viendoProgreso = false
 	viendoPlaneadores = false
+	consumibles.seleccionada = false
 	album.mostrar(3)
 	abrir("Inventario")
 	toastHasta = 0
@@ -715,13 +1090,69 @@ fondo.Activated:Connect(cerrarPanel)
 cerrar.Activated:Connect(cerrarPanel)
 despedir.Activated:Connect(cerrarPanel)
 verEcos.Activated:Connect(function()
+	viendoProgreso = false
+	entrenamiento.seleccionada = false
+	consumibles.seleccionada = false
 	viendoPlaneadores = false
 	actualizarPanel()
 end)
 verPlaneadores.Activated:Connect(function()
+	viendoProgreso = false
+	entrenamiento.seleccionada = false
+	consumibles.seleccionada = false
 	viendoPlaneadores = true
+	estiloBaston.respuesta = nil
 	actualizarPanel()
 end)
+estiloBaston.boton.Activated:Connect(function()
+	if not estiloBaston.boton.Active then return end
+	local cambio = ReplicatedStorage:FindFirstChild("CambiarEstiloBaston")
+	if not cambio or not cambio:IsA("RemoteFunction") then
+		estiloBaston.respuesta = "El cambio de estilo aún no está disponible."
+		actualizarPanel()
+		return
+	end
+	local destino = if jugador:GetAttribute("BastonEstilo") == "Furia" then "Clasico" else "Furia"
+	estiloBaston.pendiente, estiloBaston.respuesta = true, nil
+	actualizarPanel()
+	local llamado, ok, motivo = pcall(cambio.InvokeServer, cambio, destino)
+	estiloBaston.pendiente = false
+	if not llamado or not ok then
+		estiloBaston.respuesta = (if llamado then mensajes[motivo] else nil) or "No se pudo guardar el estilo."
+	end
+	if menu.Visible then actualizarPanel() end
+end)
+for _, nombre in ipairs({"BastonFuria", "BastonEstilo"}) do
+	jugador:GetAttributeChangedSignal(nombre):Connect(function()
+		if menu.Visible and pantalla == "Inventario" and viendoPlaneadores and not consumibles.seleccionada then
+			actualizarPanel()
+		end
+	end)
+end
+verEntrenamiento.Activated:Connect(function()
+	viendoProgreso = false
+	entrenamiento.seleccionada = true
+	consumibles.seleccionada = false
+	actualizarPanel()
+end)
+verConsumibles.Activated:Connect(function()
+	viendoProgreso = false
+	entrenamiento.seleccionada = false
+	consumibles.seleccionada = true
+	actualizarPanel()
+end)
+verProgreso.Activated:Connect(function()
+	viendoProgreso = true
+	entrenamiento.seleccionada = false
+	consumibles.seleccionada = false
+	actualizarPanel()
+end)
+for _, atributo in {"ProgresoListo", "Cometa", "Vendaval", "Cornisa", "Refugio", "ConsejoGeoda",
+	"Pedernal", "Lucero", "LenteGeoda", "ConsejoLente", "Prisma", "Nimbo", "MejoraPedernal", "EncargoPedernal",
+	"MolinoVista", "NimboAurora", "FaseNido", "TituloNido", "PistaNido", "Nivel", "Monedas", "XpNivel", "XpMeta",
+	"VitalidadNivel", "FuerzaNivel", "AgilidadNivel", "ResonanciaNivel", "SuerteNivel"} do
+	jugador:GetAttributeChangedSignal(atributo):Connect(actualizarGuia)
+end
 temaFaro.Activated:Connect(function() abrir("SenalFaro") end)
 temaMejoras.Activated:Connect(function() abrir("Mejoras") end)
 volverDeSenal.Activated:Connect(function() abrir("Dialogo") end)
@@ -782,6 +1213,82 @@ ContextActionService:BindActionAtPriority("InteraccionesInventarioEcos", functio
 	return if menu.Visible then Enum.ContextActionResult.Sink else Enum.ContextActionResult.Pass
 end, false, ALTA, Enum.KeyCode.E, Enum.KeyCode.Q, Enum.KeyCode.C, Enum.KeyCode.F,
 	Enum.KeyCode.ButtonX, Enum.KeyCode.ButtonY, Enum.KeyCode.ButtonR1)
+
+do
+	local remotoUsar = ReplicatedStorage:WaitForChild("UsarConsumible")
+	local gestorHud = GestorConexiones.nuevo("QA_ConexionesHudConsumibles")
+	local hudConsumibles = marco(marcoHUD, "HudConsumibles", UDim2.new(0, 14, 1, -14), UDim2.fromOffset(120, 56), NOCHE)
+	hudConsumibles.AnchorPoint = Vector2.new(0, 1)
+	hudConsumibles.BackgroundTransparency = 1
+	Componentes.Fila(hudConsumibles, 8, true).VerticalAlignment = Enum.VerticalAlignment.Bottom
+	local slotTonico = Componentes.SlotHotbar(hudConsumibles, "HudTonico", "tonico", "T", 0, "Tónico")
+	local slotAmuleto = Componentes.SlotHotbar(hudConsumibles, "HudAmuleto", "amuleto", "C", 0, "Amuleto")
+	local btnTonico, btnAmuleto = slotTonico.boton, slotAmuleto.boton
+	local function ajustarHotbar()
+		local tactil = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+		hudConsumibles.Position = if tactil then UDim2.new(0, 8, 1, -124) else UDim2.fromScale(0, 1)
+	end
+	gestorHud:conectar(UserInputService:GetPropertyChangedSignal("PreferredInput"), ajustarHotbar)
+	ajustarHotbar()
+	local tonicoHasta = 0
+	local usando = false
+
+	local function actualizarHud()
+		local cTonico = jugador:GetAttribute("TonicoVelocidadCargas") or 0
+		local cAmuleto = jugador:GetAttribute("AmuletoRetornoCargas") or 0
+		local restante = math.max(0, tonicoHasta - os.clock())
+		slotTonico.cantidad.Text, slotAmuleto.cantidad.Text = tostring(cTonico), tostring(cAmuleto)
+		slotAmuleto.tecla.Text = if jugador:GetAttribute("EnCueva") or jugador:GetAttribute("EnFaro") then "G" else "C"
+		slotTonico.carril.Visible = restante > 0
+		if restante > 0 then slotTonico.relleno.Size = UDim2.fromScale(math.clamp(restante / 30, 0, 1), 1) end
+		slotTonico.activo(cTonico > 0 and not usando)
+		slotAmuleto.activo(cAmuleto > 0 and not usando)
+	end
+
+	local function activarConsumibleHud(id)
+		if usando or menu.Visible then return end
+		local cargas = jugador:GetAttribute(id .. "Cargas") or 0
+		if cargas <= 0 then return end
+		usando = true
+		local llamado, ok, _, duracion = pcall(remotoUsar.InvokeServer, remotoUsar, { id = id })
+		usando = false
+		if llamado and ok and id == "TonicoVelocidad" then
+			tonicoHasta = os.clock() + (duracion or 30)
+		end
+		actualizarHud()
+	end
+
+	gestorHud:conectar(btnTonico.Activated, function() activarConsumibleHud("TonicoVelocidad") end)
+	gestorHud:conectar(btnAmuleto.Activated, function() activarConsumibleHud("AmuletoRetorno") end)
+	gestorHud:conectar(jugador:GetAttributeChangedSignal("TonicoVelocidadCargas"), actualizarHud)
+	gestorHud:conectar(jugador:GetAttributeChangedSignal("AmuletoRetornoCargas"), actualizarHud)
+	task.spawn(function()
+		while hudConsumibles.Parent do
+			actualizarHud()
+			task.wait(0.5)
+		end
+	end)
+
+	ContextActionService:BindActionAtPriority("UsarTonicoVelocidad", function(_, estado)
+		if estado == Enum.UserInputState.Begin and not UserInputService:GetFocusedTextBox() then
+			activarConsumibleHud("TonicoVelocidad")
+			return Enum.ContextActionResult.Sink
+		end
+		return Enum.ContextActionResult.Pass
+	end, false, ALTA, Enum.KeyCode.T)
+
+	ContextActionService:BindActionAtPriority("UsarAmuletoRetorno", function(_, estado, entrada)
+		if entrada.KeyCode == Enum.KeyCode.C and (jugador:GetAttribute("EnCueva") or jugador:GetAttribute("EnFaro")
+			or jugador:GetAttribute("GeodaPresentando") or jugador:GetAttribute("FaroPresentando") or menu.Visible) then
+			return Enum.ContextActionResult.Pass
+		end
+		if estado == Enum.UserInputState.Begin and not UserInputService:GetFocusedTextBox() then
+			activarConsumibleHud("AmuletoRetorno")
+			return Enum.ContextActionResult.Sink
+		end
+		return Enum.ContextActionResult.Pass
+	end, false, ALTA, Enum.KeyCode.G, Enum.KeyCode.C)
+end
 
 jugador:GetAttributeChangedSignal("FichaRescateLucero"):Connect(function()
 	if fichaLuceroVista then return end
@@ -946,6 +1453,7 @@ RunService.Heartbeat:Connect(function(dt)
 	local humanoide = jugador.Character and jugador.Character:FindFirstChildOfClass("Humanoid")
 	local vivo = humanoide ~= nil and humanoide.Health > 0
 	if presenta or not vivo then
+		if modalS7 then modalS7.cerrar() end
 		cerrarPanel()
 	end
 	progreso.Visible = not presenta and not menu.Visible and vivo

@@ -102,7 +102,7 @@ local function crearAla(modelo, lado, mejorado)
 	return grupo
 end
 
-function Planeadores.crear(mejorado)
+function Planeadores.crear(mejorado, estelaFuria)
 	local modelo = Instance.new("Model")
 	modelo.Name = if mejorado then "PlaneadorAvanzado" else "PlaneadorBasico"
 	local cuerpo = seccion(modelo, "Armazon")
@@ -119,7 +119,27 @@ function Planeadores.crear(mejorado)
 		LATON, Enum.Material.Metal)
 	pieza(cuerpo, "Insignia", Vector3.new(0.24, 0.079, 0.24), CFrame.new(0, 0.16, -0.71) * CFrame.Angles(0, math.pi / 4, 0),
 		if mejorado then AGUA else LINO, if mejorado then Enum.Material.Neon else Enum.Material.SmoothPlastic)
-	return { modelo = modelo, cuerpo = cuerpo, izquierda = crearAla(modelo, -1, mejorado), derecha = crearAla(modelo, 1, mejorado) }
+	local izquierda, derecha = crearAla(modelo, -1, mejorado), crearAla(modelo, 1, mejorado)
+	if estelaFuria ~= nil then
+		local color = if estelaFuria
+			then ColorSequence.new(Color3.fromRGB(255, 143, 76), Color3.fromRGB(218, 49, 39))
+			else ColorSequence.new(LINO, LATON)
+		for _, ala in {izquierda, derecha} do
+			local marca = ala["Marca del ala"]
+			local inicio, fin = Instance.new("Attachment"), Instance.new("Attachment")
+			inicio.Position = Vector3.new(0, 0, -marca.Size.Z / 2)
+			fin.Position = Vector3.new(0, 0, marca.Size.Z / 2)
+			inicio.Parent, fin.Parent = marca, marca
+			local estela = Instance.new("Trail")
+			estela.Name = "EstelaDeVuelo"
+			estela.Attachment0, estela.Attachment1 = inicio, fin
+			estela.Color, estela.FaceCamera = color, true
+			estela.LightEmission, estela.Lifetime, estela.MinLength = .75, .28, .10
+			estela.Transparency = NumberSequence.new(.2, 1)
+			estela.Parent = marca
+		end
+	end
+	return { modelo = modelo, cuerpo = cuerpo, izquierda = izquierda, derecha = derecha }
 end
 
 function Planeadores.colocar(planeador, posicion, direccion, apertura, banco)

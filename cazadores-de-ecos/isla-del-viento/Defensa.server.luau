@@ -1,3 +1,4 @@
+-- S4.5 v1
 -- Cazadores de Ecos · Isla del Viento
 -- El servidor lleva la pelea y entrega el rescate y la mutación.
 local Players = game:GetService("Players")
@@ -6,9 +7,10 @@ local TweenService = game:GetService("TweenService")
 
 local isla = workspace:WaitForChild("IslaDelViento")
 local accion = ReplicatedStorage:WaitForChild("AccionViento")
+local ConstantesCombate = require(ReplicatedStorage:WaitForChild("ConstantesCombate"))
 local Planeadores = require(ReplicatedStorage:WaitForChild("Planeadores"))
 local FormacionEcos = require(ReplicatedStorage:WaitForChild("FormacionEcos"))
-local Baston = require(script.Parent:WaitForChild("BastonResonancia"))
+local Baston = require(ReplicatedStorage:WaitForChild("BastonEquipado"))
 local nido = isla.Nido
 local cometa = nido.Cometa
 local nucleo = nido.Nucleo
@@ -26,14 +28,17 @@ local VIDA_NIDO = 100
 local ALCANCE_BASTON = 8
 local RECARGA = 0.97
 local PISO = 20.1
+local UMBRAL_ABSORCION_POCION = ConstantesCombate.ABSORCION_POCION * ConstantesCombate.GOLPES_ABSORCION_POCION
 
 local jugador
 local fase = "Inicio"
 local vidaNido = VIDA_NIDO
+local DanoEvitadoAcumulado = 0
 local pendientes = 0
 local vuelos = {}
 local seguidores = {}
 local presentes = {}
+local conexionesPersonaje = {}
 local plantilla = cometa:Clone()
 local partesNido = {}
 for _, parte in cometa:GetDescendants() do
@@ -167,7 +172,7 @@ local function disco(nombre, centro, radio, tono)
 	return p
 end
 
-local function ficha(modelo, cazador, rapidez, golpes, demora)
+local function ficha(modelo, cazador, rapidez, vidaMax, demora)
 	local visibilidad = {}
 	for _, parte in ipairs(modelo:GetDescendants()) do
 		if parte:IsA("BasePart") then
@@ -191,14 +196,14 @@ local function ficha(modelo, cazador, rapidez, golpes, demora)
 	texto.Parent = gui
 	return {
 		modelo = modelo, original = modelo:GetPivot(), visibilidad = visibilidad, gui = gui, texto = texto,
-		cazador = cazador, rapidez = rapidez, maxGolpes = golpes, demora = demora, estado = "Fuera",
-		pos = base.Position, frente = -Vector3.xAxis, salud = golpes, hasta = 0, listoEn = 0,
+		cazador = cazador, rapidez = rapidez, vidaMax = vidaMax, demora = demora, estado = "Fuera",
+		pos = base.Position, frente = -Vector3.xAxis, salud = vidaMax, hasta = 0, listoEn = 0,
 	}
 end
 
 local vigias = {
-	ficha(isla.Vigias.Embestidor, true, 8.4, 2, 0.25),
-	ficha(isla.Vigias.Rompenidos, false, 5.3, 3, 1.3),
+	ficha(isla.Vigias.Embestidor, true, 8.4, 200, 0.25),
+	ficha(isla.Vigias.Rompenidos, false, 5.3, 300, 1.3),
 }
 
 local function mostrarVigia(v, aparece)
@@ -220,7 +225,7 @@ local function ponerVigia(v)
 end
 
 local function rotulo(v, aviso)
-	v.texto.Text = aviso or ("%s  %d/%d"):format(v.modelo.Name, v.salud, v.maxGolpes)
+	v.texto.Text = aviso or ("%s  %d/%d HP"):format(v.modelo.Name, v.salud, v.vidaMax)
 end
 
 local function desactivarVigias()
@@ -229,6 +234,74 @@ local function desactivarVigias()
 		quitarAviso(v)
 		mostrarVigia(v, false)
 	end
+end
+
+local consumoDelCombate
+local humanoideConCristal
+
+local vitalidadAplicada = 0
+local humanoideConVitalidad
+
+local function obtenerConsumiblesActivos()
+	local modulo = game:GetService("ServerScriptService"):FindFirstChild("ConsumiblesActivos")
+	return if modulo and modulo:IsA("ModuleScript") then require(modulo) else nil
+end
+
+local function limpiarConsumibles(quien)
+	consumoDelCombate = nil
+	if humanoideConCristal then
+		humanoideConCristal.MaxHealth -= 50
+		humanoideConCristal.Health = math.min(humanoideConCristal.Health, humanoideConCristal.MaxHealth)
+		humanoideConCristal = nil
+	end
+	if humanoideConVitalidad and vitalidadAplicada > 0 then
+		humanoideConVitalidad.MaxHealth = math.max(100, humanoideConVitalidad.MaxHealth - vitalidadAplicada)
+		humanoideConVitalidad.Health = math.min(humanoideConVitalidad.Health, humanoideConVitalidad.MaxHealth)
+		humanoideConVitalidad = nil
+		vitalidadAplicada = 0
+	end
+	quien:SetAttribute("BonusPocionActivo", nil)
+	local activos = obtenerConsumiblesActivos()
+	if activos then activos.limpiar(quien) end
+end
+
+local function activarConsumibles(quien, humanoide)
+	local inicio = {}
+	consumoDelCombate = inicio
+	if humanoide then
+		local vitNivel = quien:GetAttribute("VitalidadNivel") or 0
+		if vitNivel > 0 then
+			vitalidadAplicada = vitNivel * ConstantesCombate.BONO_VITALIDAD_POR_NIVEL
+			humanoideConVitalidad = humanoide
+			humanoide.MaxHealth += vitalidadAplicada
+			humanoide.Health += vitalidadAplicada
+		end
+		local activos = obtenerConsumiblesActivos()
+		local multTonico = if activos then activos.multiplicadorDeVelocidad(quien, os.clock()) else 1.0
+		local agiNivel = quien:GetAttribute("AgilidadNivel") or 0
+		local multVel = math.min(multTonico * (1 + agiNivel * ConstantesCombate.BONO_AGILIDAD_POR_NIVEL), ConstantesCombate.TOPE_VELOCIDAD_STATS)
+		humanoide.WalkSpeed = 16 * multVel
+	end
+	local consumir = script.Parent:FindFirstChild("ConsumirConsumible")
+	if not consumir then return true end
+
+	local function vigente()
+		return consumoDelCombate == inicio and jugador == quien and quien.Parent == Players
+			and humanoide.Health > 0 and humanoide.Parent == quien.Character
+	end
+	local pocion = quien:GetAttribute("PocionResonanciaCargas")
+	local okPocion = pocion and pocion > 0 and consumir:Invoke(quien, "PocionResonancia")
+	if not vigente() then return false end
+	local cristal = quien:GetAttribute("CristalRefuerzoCargas")
+	local okCristal = cristal and cristal > 0 and consumir:Invoke(quien, "CristalRefuerzo")
+	if not vigente() then return false end
+	if okPocion then quien:SetAttribute("BonusPocionActivo", true) end
+	if okCristal then
+		humanoideConCristal = humanoide
+		humanoide.MaxHealth += 50
+		humanoide.Health += 50
+	end
+	return true
 end
 
 local function prepararDefensa(quien)
@@ -241,7 +314,10 @@ local function prepararDefensa(quien)
 	avatarReciente = quien.Character
 	local _, humanoide = personajeActivo(quien)
 	humanoide.Health = humanoide.MaxHealth
+	DanoEvitadoAcumulado = 0
 	comenzar.Enabled = false
+	quien:SetAttribute("BonusPocionActivo", nil)
+	if not activarConsumibles(quien, humanoide) then return end
 	vidaNido = VIDA_NIDO
 	pendientes = #vigias
 	local tiempo = ahora()
@@ -251,7 +327,7 @@ local function prepararDefensa(quien)
 	for _, v in ipairs(vigias) do
 		v.pos = v.original.Position
 		v.frente = -Vector3.xAxis
-		v.salud = v.maxGolpes
+		v.salud = v.vidaMax
 		v.estado = "Llegando"
 		v.hasta = tiempo + v.demora
 		v.listoEn = 0
@@ -268,6 +344,7 @@ end
 comenzar.Triggered:Connect(prepararDefensa)
 
 local function liberarTurno()
+	limpiarConsumibles(jugador)
 	jugador = nil
 	avatarReciente = nil
 	fase = "Inicio"
@@ -370,9 +447,18 @@ local function actualizarVigia(v, root, humanoide, dt, tiempo)
 		else
 			v.estado = "Recupera"
 			v.hasta = tiempo + 2.4
+			local pocionActiva = jugador:GetAttribute("BonusPocionActivo")
 			danoAlNido(27)
 			if vectorPlano(root.Position - CENTRO_NIDO).Magnitude < 5.5 and root.Position.Y < 26 then
-				humanoide:TakeDamage(14)
+				local dano = 14
+				if pocionActiva and humanoide.Health > 0 then
+					DanoEvitadoAcumulado += ConstantesCombate.ABSORCION_POCION
+					if DanoEvitadoAcumulado + 1e-9 >= UMBRAL_ABSORCION_POCION then
+						DanoEvitadoAcumulado = 0
+						dano = 0
+					end
+				end
+				if dano > 0 then humanoide:TakeDamage(dano) end
 			end
 		end
 		rotulo(v)
@@ -386,7 +472,15 @@ local function actualizarVigia(v, root, humanoide, dt, tiempo)
 		ponerVigia(v)
 		if not v.golpeoJugador and vectorPlano(root.Position - v.pos).Magnitude < 3.7 and root.Position.Y < 26 then
 			v.golpeoJugador = true
-			humanoide:TakeDamage(32)
+			local dano = 32
+			if jugador:GetAttribute("BonusPocionActivo") and humanoide.Health > 0 then
+				DanoEvitadoAcumulado += ConstantesCombate.ABSORCION_POCION
+				if DanoEvitadoAcumulado + 1e-9 >= UMBRAL_ABSORCION_POCION then
+					DanoEvitadoAcumulado = 0
+					dano = 0
+				end
+			end
+			if dano > 0 then humanoide:TakeDamage(dano) end
 		end
 		if not v.golpeoNido and vectorPlano(CENTRO_NIDO - v.pos).Magnitude < 3.5 then
 			v.golpeoNido = true
@@ -447,13 +541,17 @@ local function golpearVigias(root)
 		return
 	end
 	local tiempo = ahora()
+	local multiplicador = if jugador:GetAttribute("BonusPocionActivo") then ConstantesCombate.MULTIPLICADOR_POCION else 1.0
+	local fuerzaNivel = jugador:GetAttribute("FuerzaNivel") or 0
+	local esCrit = math.random() < (fuerzaNivel * ConstantesCombate.BONO_FUERZA_CRIT_POR_NIVEL)
+	local dano = ConstantesCombate.DANO_BASE_JUGADOR * multiplicador * (if esCrit then ConstantesCombate.CRIT_MULTIPLICADOR else 1.0)
 	for _, v in ipairs(vigias) do
 		local cerca = Baston.enArco(root,v.pos,ALCANCE_BASTON)
 		if cerca and v.estado ~= "Fuera" and v.estado ~= "Llegando" and v.estado ~= "Derrotado" then
 			Baston.impacto(v.pos,"Vigia",efectos)
-			v.salud -= 1
+			v.salud = math.max(0, v.salud - dano)
 			quitarAviso(v)
-			if v.salud == 0 then
+			if v.salud <= 0 then
 				v.estado = "Derrotado"
 				mostrarVigia(v, false)
 				pendientes -= 1
@@ -566,6 +664,8 @@ end
 local function recibeJugador(nuevo)
 	if presentes[nuevo] then return end
 	presentes[nuevo] = true
+	local conexiones = {}
+	conexionesPersonaje[nuevo] = conexiones
 	nuevo.RespawnLocation = isla.Inicio
 	nuevo:SetAttribute("FaseNido", "Inicio")
 	nuevo:SetAttribute("RafagaListaEn", 0)
@@ -588,19 +688,19 @@ local function recibeJugador(nuevo)
 		actualizarPuntos()
 	end
 	for _, nombre in {"ProgresoListo", "VigiasDerrotados", "Cometa", "Vendaval", "Refugio", "Cornisa", "EnCueva"} do
-		nuevo:GetAttributeChangedSignal(nombre):Connect(recuperarProgreso)
+		table.insert(conexiones, nuevo:GetAttributeChangedSignal(nombre):Connect(recuperarProgreso))
 	end
 	local function cargarAvatar(c)
 		if c:WaitForChild("HumanoidRootPart", 10) and c:WaitForChild("Humanoid", 10) and presentes[nuevo] and nuevo.Character == c then
 			sincronizarCompanero(nuevo)
 		end
 	end
-	nuevo.CharacterAdded:Connect(cargarAvatar)
+	table.insert(conexiones, nuevo.CharacterAdded:Connect(cargarAvatar))
 	if nuevo.Character then task.spawn(cargarAvatar, nuevo.Character) end
-	nuevo.CharacterRemoving:Connect(function()
+	table.insert(conexiones, nuevo.CharacterRemoving:Connect(function()
 		if seguidores[nuevo] then seguidores[nuevo]:Destroy(); seguidores[nuevo] = nil end
 		if jugador == nuevo then perder("El tótem te permite volver a intentarlo.") end
-	end)
+	end))
 	recuperarProgreso()
 end
 
@@ -610,6 +710,13 @@ objetivo("Inicio", "Rescate en la Isla del Viento", "Acércate al tótem y usa e
 Players.PlayerAdded:Connect(recibeJugador)
 Players.PlayerRemoving:Connect(function(p)
 	presentes[p] = nil
+	local conexiones = conexionesPersonaje[p]
+	if conexiones then
+		for _, conexion in ipairs(conexiones) do
+			conexion:Disconnect()
+		end
+		conexionesPersonaje[p] = nil
+	end
 	if jugador == p then perder("El tótem está libre.") end
 	local vuelo, eco = vuelos[p], seguidores[p]
 	if vuelo then vuelo.suelo:Disconnect() end

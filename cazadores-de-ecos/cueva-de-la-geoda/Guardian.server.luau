@@ -1,13 +1,24 @@
+-- S8-H3 v2
+-- S8-H3 v1
+-- S8-H1 v1
+-- S6-3 v1
+-- S6-2 v1
+-- S4.5 v1
 -- La arena y sus objetos pertenecen a quien entra por el portal hasta que termina su visita.
 local Players = game:GetService("Players")
+local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
-local GuardianVisual = require(script.Parent:WaitForChild("GuardianVisual"))
-local Baston = require(script.Parent:WaitForChild("BastonResonancia"))
+local modulosGuardian = if script:FindFirstChild("GuardianVisual") then script else script.Parent
+local GuardianVisual = require(modulosGuardian:WaitForChild("GuardianVisual"))
+local Baston = require(ReplicatedStorage:WaitForChild("BastonEquipado"))
 local VientoVisual = require(script.Parent:WaitForChild("VientoVisual"))
 local ProgresoDatos = require(game:GetService("ServerScriptService"):WaitForChild("ProgresoDatos"))
+local ConstantesCombate = require(ReplicatedStorage:WaitForChild("ConstantesCombate"))
 local FormacionEcos = require(ReplicatedStorage:WaitForChild("FormacionEcos"))
+local Audio = require(ReplicatedStorage:WaitForChild("AudioContrato"))
+local AmbienteSonoro = require(game:GetService("ServerScriptService"):WaitForChild("AmbienteSonoro"))
 
 local cueva = workspace:WaitForChild("CuevaDeLaGeoda")
 local isla = workspace:WaitForChild("IslaDelViento")
@@ -19,7 +30,7 @@ local cometa = cueva.Cometa
 local pedernal = cueva.Pedernal
 local ruta = cueva.Ruta
 local cristalAlto = cueva.CristalAlto
-local MAX_VIDA = 3
+local VIDA_INICIAL = ConstantesCombate.VIDA_GUARDIAN_NORMAL
 local ROCA = Color3.fromRGB(100, 119, 151)
 local VERDE = Color3.fromRGB(126, 250, 217)
 local ORO = Color3.fromRGB(255, 214, 111)
@@ -33,6 +44,9 @@ local DURACION_INTRO = 4
 local PREPARAR_CARGA = 1.4
 local PREPARAR_BARRIDO = 0.95
 local DURACION_BARRIDO = 0.58
+local RADIO_EMBESTIDA = 3.9
+local RADIO_BARRIDO = 11.35
+local UMBRAL_ABSORCION_POCION = ConstantesCombate.ABSORCION_POCION * ConstantesCombate.GOLPES_ABSORCION_POCION
 
 ruta.PuertaViento.Material = Enum.Material.SmoothPlastic
 ruta.PuertaViento.Transparency = 0.72
@@ -43,7 +57,7 @@ local conexionesDelTurno = {}
 local coloresIniciales = { sello = ruta.SelloRebote.Color, baliza = ruta.Baliza.Color }
 local fase = "Inicio"
 local estado = "Acecha"
-local vida = MAX_VIDA
+local vida = VIDA_INICIAL
 local hazana = false
 local selloEncendido = false
 local proximo = "Embestida"
@@ -51,6 +65,7 @@ local hasta = 0
 local siguientePulso = 0
 local siguienteOrden = 0
 local escudoHasta = 0
+local DanoEvitadoAcumulado = 0
 local siguienteDisparo = 0
 local aviso
 local proyectil
@@ -76,10 +91,24 @@ local direccionInicial = direccion
 local direccionSenuelo = direccion
 local proximoEscudo = 0
 local progresoBarrido = 0
+local enFuria = false
+local intentoFuria
+local resolviendoFuria = false
+local finFuria = 0
+local segundaEmbestida = false
+local frenteSegunda
+local pulsoIntroPendiente = false
+
+local cobrarFuria = script.Parent:WaitForChild("CobrarEntradaFuria")
+local registrarMuerteFuria = script.Parent:WaitForChild("RegistrarMuerteFuria")
+local recompensarFuria = script.Parent:WaitForChild("RecompensarFuria")
 
 local efectos = Instance.new("Folder")
 efectos.Name = "Efectos"
 efectos.Parent = cueva
+efectos.DescendantAdded:Connect(function(objeto)
+	if objeto:IsA("Sound") then objeto.SoundGroup = SoundService.Ataques end
+end)
 
 local function reloj()
 	return workspace:GetServerTimeNow()
@@ -106,8 +135,44 @@ local function plano(v)
 	return Vector3.new(v.X, 0, v.Z)
 end
 
-local visual = GuardianVisual.new(guardian, efectos, parte)
+local combateCompartido = ReplicatedStorage:FindFirstChild("Combate")
+local catalogoAnimaciones = combateCompartido and combateCompartido:FindFirstChild("CatalogoAnimaciones")
+local visual = GuardianVisual.new(guardian, efectos, parte, if catalogoAnimaciones then require(catalogoAnimaciones) else nil)
+local transparenciaCristalOriginal = cristal.Transparency
 visual:mostrarColumna(true)
+
+local cristalesFuria = {}
+local baseGuardian = guardian:GetPivot()
+for i, offset in ipairs({Vector3.new(-0.92, 0.93, 2.15), Vector3.new(0.93, 0.86, 2.22), Vector3.new(0.12, -0.35, 2.12)}) do
+	local veta = parte(guardian, "CristalFuria" .. i, Vector3.new(0.75, 1.8, 0.65),
+		baseGuardian * CFrame.new(offset) * CFrame.Angles(0, 0, math.rad(32 + i * 23)), CORAL)
+	veta.Transparency = 1
+	cristalesFuria[i] = veta
+end
+local nucleo = parte(guardian, "NucleoCentral", Vector3.new(1.47, 1.47, 0.62),
+	guardian.Pecho.CFrame * CFrame.new(0, 0, -0.53) * CFrame.Angles(0, 0, math.pi / 4), CORAL)
+local reflejo = parte(guardian, "ReflejoNucleo", Vector3.new(1.19, 1.19, 0.43),
+	cristal.CFrame * CFrame.new(0, 0, 0.36), CORAL)
+nucleo.Transparency, reflejo.Transparency = 1, 1
+local luzNucleo = Instance.new("PointLight")
+luzNucleo.Color, luzNucleo.Range, luzNucleo.Brightness = CORAL, 16, 1.6
+luzNucleo.Enabled = false
+luzNucleo.Parent = nucleo
+local function mostrarCristalesFuria()
+	local restantes = math.clamp(math.ceil(vida / ConstantesCombate.DANO_BASE_JUGADOR) - 1, 0, #cristalesFuria)
+	local nucleoExpuesto = enFuria and vida > 0 and restantes == 0
+	for i, veta in ipairs(cristalesFuria) do
+		veta.Transparency = if enFuria and i <= restantes then 0.05 else 1
+	end
+	cristal.Transparency = if enFuria then 1 else transparenciaCristalOriginal
+	nucleo.Transparency = if not enFuria or vida <= 0 then 1 elseif nucleoExpuesto then 0 else 0.46
+	reflejo.Transparency = if nucleoExpuesto then 0.05 else 1
+	reflejo.Color = if estado == "Expuesto" then VERDE else CORAL
+	luzNucleo.Enabled = enFuria and vida > 0
+	luzNucleo.Brightness = if nucleoExpuesto then 3.8 else 1.6
+
+	cueva:SetAttribute("NucleoExpuesto", nucleoExpuesto)
+end
 
 local function cerca(root, punto, alcance)
 	return root and (root.Position - punto).Magnitude <= alcance
@@ -135,16 +200,27 @@ local function informacion(titulo, pista)
 end
 
 local function cambiarFase(nueva, titulo, pista)
+	local furiaAnterior = enFuria and fase == "Combate"
 	fase = nueva
+	visual:auraActiva(nueva == "Combate", enFuria)
 	cueva:SetAttribute("Fase", nueva)
+	local furiaActiva = enFuria and nueva == "Combate"
+	if jugador and jugador.Parent == Players and furiaAnterior ~= furiaActiva then
+		remoto:FireClient(jugador, Audio.eventos.furia, furiaActiva)
+	end
 	informacion(titulo, pista)
 end
 
-local function cambiarEstado(nuevo)
+local function cambiarEstado(nuevo, duracionVisual)
 	estado = nuevo
+	visual:cambiarEstado(nuevo, duracionVisual)
 	cueva:SetAttribute("EstadoGuardian", nuevo)
 	cristal.Color = if nuevo == "Expuesto" then VERDE else ROCA
 	cristal.Material = if nuevo == "Expuesto" then Enum.Material.Neon else Enum.Material.Slate
+	if enFuria then
+		for _, veta in ipairs(cristalesFuria) do veta.Color = if nuevo == "Expuesto" then VERDE else CORAL end
+		reflejo.Color = if nuevo == "Expuesto" then VERDE else CORAL
+	end
 end
 
 local function indicador(padre, nombre, verbo, distancia)
@@ -166,6 +242,22 @@ local portal = parte(isla.Rutas, "PortalDeLaGeoda", Vector3.new(1.75, 1.85, 1.75
 local atajo = indicador(trial, "Cueva de la Geoda", "Probar con Cometa", 8.0)
 local entrada = indicador(portal, "Expedición a la Geoda", "Entrar con Cometa", 7.5)
 local reto = indicador(cueva.Totem, "Guardián de la Geoda", "Comenzar desafío", 8.5)
+local retoFuria = indicador(cueva.Totem, "Furia de Cristal", "Desafiar · 20 monedas", 8.5)
+retoFuria.Name = "Furia"
+retoFuria.KeyboardKeyCode = Enum.KeyCode.F
+retoFuria.GamepadKeyCode = Enum.KeyCode.ButtonY
+retoFuria.UIOffset = Vector2.new(0, 84)
+retoFuria.Enabled = false
+
+local function actualizarRetoFuria(quien)
+	local disponible = jugador == quien and quien:GetAttribute("Pedernal") == true
+		and quien:GetAttribute("FuriaDerrotada") ~= true
+		and reto.Enabled and not enFuria and not resolviendoFuria
+	retoFuria.Enabled = disponible
+	if disponible then
+		retoFuria.ActionText = ("Desafiar · %d monedas"):format(quien:GetAttribute("PrecioFuria") or 20)
+	end
+end
 local volver = indicador(cueva.SalidaIsla, "Isla del Viento", "Volver a la isla", 7)
 local abrir = indicador(geoda.Punto, "Geoda del guardián", "Abrir geoda", 8.5)
 local descubrir = indicador(ruta.Baliza, "Mirador de la Geoda", "Encender baliza", 8.5)
@@ -180,11 +272,11 @@ local seguirMolino = indicador(ruta.Baliza, "Mirador de la Geoda", "Seguir al Mo
 seguirMolino.Name = "SeguirAlMolino"
 seguirMolino.Enabled = false
 local retornoLente = parte(cueva, "SalidaAlRefugio", Vector3.new(0.8, 2.05, 0.8),
-	CFrame.new(346.95, 22.5, 9.1) * CFrame.Angles(0, 0, math.rad(29)), VERDE)
+	CFrame.new(346.95, 22.5, -70.9) * CFrame.Angles(0, 0, math.rad(29)), VERDE)
 local salidaLente = indicador(retornoLente, "Refugio del Viento", "Volver con la lente", 7.5)
-local lente = parte(geoda, "LenteDeLaGeoda", Vector3.new(0.18, 2.12, 2.12), CFrame.new(350, 24.2, 0),
+local lente = parte(geoda, "LenteDeLaGeoda", Vector3.new(0.18, 2.12, 2.12), CFrame.new(350, 24.2, -80),
 	AZUL, Enum.PartType.Cylinder)
-local aroLente = parte(geoda, "BordeDeLaLente", Vector3.new(0.135, 2.42, 2.42), CFrame.new(350.13, 24.2, 0),
+local aroLente = parte(geoda, "BordeDeLaLente", Vector3.new(0.135, 2.42, 2.42), CFrame.new(350.13, 24.2, -80),
 	ORO, Enum.PartType.Cylinder)
 lente.Transparency = 1
 aroLente.Transparency = 1
@@ -309,7 +401,16 @@ local function restablecerArena()
 	siguientePulso, siguienteOrden, hasta, inicioAtaque = 0, 0, 0, 0
 	llevaCometa, tienePedernal, tieneRebote, selloEncendido = false, false, false, false
 	revancha, hazana, golpeo, puertaAbierta = false, false, false, false
-	vida, columnaIntacta, proximo = MAX_VIDA, true, "Embestida"
+	vida, columnaIntacta, proximo = VIDA_INICIAL, true, "Embestida"
+	enFuria, intentoFuria, resolviendoFuria = false, nil, false
+	finFuria, segundaEmbestida, pulsoIntroPendiente = 0, false, false
+	visual:auraActiva(false, false)
+	cueva:SetAttribute("ModoFuria", false)
+	cueva:SetAttribute("MaxVidaGuardian", VIDA_INICIAL)
+	cueva:SetAttribute("TiempoFuriaRestante", nil)
+	cueva:SetAttribute("SegundaEmbestida", nil)
+	retoFuria.Enabled = false
+	mostrarCristalesFuria()
 	for pieza, datos in piezasGeoda do pieza.CFrame = datos.marco end
 	mostrar(armadura, true)
 	mostrar(cristalPartes, true)
@@ -321,7 +422,7 @@ local function restablecerArena()
 	ruta.SelloRebote.Color, ruta.Baliza.Color = coloresIniciales.sello, coloresIniciales.baliza
 	cueva:SetAttribute("SelloEncendido", false)
 	cueva:SetAttribute("Hazana", false)
-	cueva:SetAttribute("VidaGuardian", MAX_VIDA)
+	cueva:SetAttribute("VidaGuardian", VIDA_INICIAL)
 	entrada.ActionText, atajo.ActionText = "Entrar con Cometa", "Probar con Cometa"
 	reto.ActionText = "Comenzar desafío"
 	reto.Enabled = false
@@ -340,8 +441,79 @@ local function restablecerArena()
 	cambiarFase("Inicio", "Cueva de la Geoda", "Acércate al tótem. Cometa conoce el punto débil del guardián.")
 end
 
+local consumoDelCombate
+local humanoideConCristal
+local vitalidadAplicada = 0
+local humanoideConVitalidad
+
+local function obtenerConsumiblesActivos()
+	local modulo = game:GetService("ServerScriptService"):FindFirstChild("ConsumiblesActivos")
+	return if modulo and modulo:IsA("ModuleScript") then require(modulo) else nil
+end
+
+local function limpiarConsumibles(quien)
+	consumoDelCombate = nil
+	if humanoideConCristal then
+		humanoideConCristal.MaxHealth -= 50
+		humanoideConCristal.Health = math.min(humanoideConCristal.Health, humanoideConCristal.MaxHealth)
+		humanoideConCristal = nil
+	end
+	if humanoideConVitalidad and vitalidadAplicada > 0 then
+		humanoideConVitalidad.MaxHealth = math.max(100, humanoideConVitalidad.MaxHealth - vitalidadAplicada)
+		humanoideConVitalidad.Health = math.min(humanoideConVitalidad.Health, humanoideConVitalidad.MaxHealth)
+		humanoideConVitalidad = nil
+		vitalidadAplicada = 0
+	end
+	quien:SetAttribute("BonusPocionActivo", nil)
+	local activos = obtenerConsumiblesActivos()
+	if activos then activos.limpiar(quien) end
+end
+
+local function activarConsumibles(quien, humanoide)
+	local inicio = {}
+	consumoDelCombate = inicio
+	if humanoide then
+		local vitNivel = quien:GetAttribute("VitalidadNivel") or 0
+		if vitNivel > 0 then
+			vitalidadAplicada = vitNivel * ConstantesCombate.BONO_VITALIDAD_POR_NIVEL
+			humanoideConVitalidad = humanoide
+			humanoide.MaxHealth += vitalidadAplicada
+			humanoide.Health += vitalidadAplicada
+		end
+		local activos = obtenerConsumiblesActivos()
+		local multTonico = if activos then activos.multiplicadorDeVelocidad(quien, os.clock()) else 1.0
+		local agiNivel = quien:GetAttribute("AgilidadNivel") or 0
+		local multVel = math.min(multTonico * (1 + agiNivel * ConstantesCombate.BONO_AGILIDAD_POR_NIVEL), ConstantesCombate.TOPE_VELOCIDAD_STATS)
+		humanoide.WalkSpeed = 16 * multVel
+	end
+	local consumir = script.Parent:FindFirstChild("ConsumirConsumible")
+	if not consumir then return true end
+
+	local function vigente()
+		return consumoDelCombate == inicio and jugador == quien and quien.Parent == Players
+			and humanoide.Health > 0 and humanoide.Parent == quien.Character
+	end
+	local pocion = quien:GetAttribute("PocionResonanciaCargas")
+	local okPocion = pocion and pocion > 0 and consumir:Invoke(quien, "PocionResonancia")
+	if not vigente() then return false end
+	local cristal = quien:GetAttribute("CristalRefuerzoCargas")
+	local okCristal = cristal and cristal > 0 and consumir:Invoke(quien, "CristalRefuerzo")
+	if not vigente() then return false end
+	if okPocion then quien:SetAttribute("BonusPocionActivo", true) end
+	if okCristal then
+		humanoideConCristal = humanoide
+		humanoide.MaxHealth += 50
+		humanoide.Health += 50
+	end
+	return true
+end
+
 local function liberar(quien)
 	if not quien or jugador ~= quien then return end
+	limpiarConsumibles(quien)
+	if enFuria and fase == "Combate" and quien.Parent == Players then
+		remoto:FireClient(quien, Audio.eventos.furia, false)
+	end
 	jugador = nil
 	for _, conexion in conexionesDelTurno do conexion:Disconnect() end
 	table.clear(conexionesDelTurno)
@@ -353,6 +525,20 @@ local function liberar(quien)
 	end
 	restablecerArena()
 	cueva:SetAttribute("TitularExpedicion", nil)
+end
+
+local function registrarDerrota(quien, personaje)
+	if jugador ~= quien or personajeDelTurno ~= personaje or resolviendoFuria then return end
+	if enFuria and intentoFuria and (fase == "Combate" or fase == "PresentacionFuria") then
+		resolviendoFuria = true
+		local intento = intentoFuria
+		for _ = 1, 3 do
+			local ok, motivo = registrarMuerteFuria:Invoke(quien, intento)
+			if ok or (motivo ~= "Comprando" and motivo ~= "GuardadoNoDisponible") then break end
+			task.wait(0.3)
+		end
+	end
+	if personajeDelTurno == personaje then liberar(quien) end
 end
 
 local function actualizarProgreso(quien)
@@ -368,6 +554,7 @@ local function actualizarProgreso(quien)
 	cueva:SetAttribute("SelloEncendido", selloEncendido)
 	ruta.SelloRebote.Color = if selloEncendido then ORO else coloresIniciales.sello
 	ruta.Baliza.Color = if quien:GetAttribute("MiradorGeoda") then ORO else coloresIniciales.baliza
+	actualizarRetoFuria(quien)
 end
 
 local function entrarCueva(quien, p)
@@ -392,6 +579,7 @@ local function entrarCueva(quien, p)
 	llevaCometa = true
 	actualizarProgreso(quien)
 	reto.Enabled, volver.Enabled = true, true
+	actualizarRetoFuria(quien)
 	descubrir.Enabled = tienePedernal and not quien:GetAttribute("MiradorGeoda")
 	if quien:GetAttribute("LenteGeoda") then
 		retornoLente.Transparency, salidaLente.Enabled = 0.1, true
@@ -403,12 +591,17 @@ local function entrarCueva(quien, p)
 	local function abandonar()
 		if personajeDelTurno == titular then liberar(quien) end
 	end
-	table.insert(conexionesDelTurno, h.Died:Connect(abandonar))
+	table.insert(conexionesDelTurno, h.Died:Connect(function() registrarDerrota(quien, titular) end))
 	table.insert(conexionesDelTurno, quien.CharacterRemoving:Connect(function(c)
-		if c == titular then abandonar() end
+		if c == titular and not resolviendoFuria then
+			if h.Health <= 0 then registrarDerrota(quien, titular) else abandonar() end
+		end
 	end))
 	table.insert(conexionesDelTurno, quien:GetAttributeChangedSignal("ProgresoRevision"):Connect(function()
 		if personajeDelTurno == titular then actualizarProgreso(quien) end
+	end))
+	table.insert(conexionesDelTurno, quien:GetAttributeChangedSignal("PrecioFuria"):Connect(function()
+		if personajeDelTurno == titular then actualizarRetoFuria(quien) end
 	end))
 	quien:SetAttribute("EnCueva", true)
 	h.Health = h.MaxHealth
@@ -427,7 +620,7 @@ entrada.Triggered:Connect(function(quien)
 	entrarCueva(quien, entrada)
 end)
 volver.Triggered:Connect(function(quien)
-	if not puedeUsar(quien, volver) then
+	if resolviendoFuria or not puedeUsar(quien, volver) then
 		return
 	end
 	local destino = origenIsla or isla.Inicio.CFrame * CFrame.new(0, 3.4, 0)
@@ -436,7 +629,7 @@ volver.Triggered:Connect(function(quien)
 end)
 
 seguirMolino.Triggered:Connect(function(quien)
-	if not puedeUsar(quien, seguirMolino) or fase == "Combate" or fase == "Presentacion"
+	if not puedeUsar(quien, seguirMolino) or fase == "Combate" or fase == "Presentacion" or fase == "PresentacionFuria" or resolviendoFuria
 		or not quien:GetAttribute("MiradorGeoda") or not quien:GetAttribute("Pedernal") then
 		return
 	end
@@ -481,21 +674,29 @@ local function explosion(centro, tono, radio, tiempo)
 end
 
 local function entrarEnCombate()
-	Baston.equipar(jugador.Character)
+	if consumoDelCombate then return end
+	local quien = jugador
+	local root, humanoide = avatar(quien)
+	if not root then return end
+	quien:SetAttribute("BonusPocionActivo", nil)
+	if not activarConsumibles(quien, humanoide) then return end
+	Baston.equipar(quien.Character)
 	orientar()
 	visual:pose("Acecha", 0)
 	cambiarEstado("Acecha")
-	cambiarFase("Combate", "Guardián de la Geoda", "Guía su carga a la columna agrietada o pide a Cometa que lo distraiga.")
+	if enFuria then
+		finFuria = reloj() + ConstantesCombate.DURACION_FURIA_SEGUNDOS
+		cambiarFase("Combate", "Furia de Cristal", "Esquiva sus cargas y rompe sus tres cristales para exponer el núcleo.")
+	else
+		cambiarFase("Combate", "Guardián de la Geoda", "Guía su carga a la columna agrietada o pide a Cometa que lo distraiga.")
+	end
 end
 
-local function comenzar(quien)
-	if not puedeUsar(quien, reto) or fase == "Combate" or fase == "Presentacion" or fase == "Gana" or revelacion then
-		return
-	end
-	local _, h = avatar(quien)
+local function prepararCombate(quien, h)
 	h.Health = h.MaxHealth
+	DanoEvitadoAcumulado = 0
 	revancha = tienePedernal
-	vida = MAX_VIDA
+	vida = if enFuria then ConstantesCombate.VIDA_GUARDIAN_FURIA else VIDA_INICIAL
 	hazana = false
 	proximo = "Embestida"
 	columnaIntacta = true
@@ -509,14 +710,25 @@ local function comenzar(quien)
 	quitarAviso()
 	quitarProyectil()
 	mostrar(cristalPartes, true)
-	reto.Enabled = false
+	reto.Enabled, retoFuria.Enabled = false, false
 	abrir.Enabled = false
 	descubrir.Enabled = false
 	retornoLente.Transparency = 1
 	salidaLente.Enabled = false
+	cueva:SetAttribute("MaxVidaGuardian", vida)
 	cueva:SetAttribute("VidaGuardian", vida)
+	cueva:SetAttribute("ModoFuria", enFuria)
 	cueva:SetAttribute("Hazana", false)
-	if not quien:GetAttribute("VioIntroduccionGeoda") and not revancha then
+	mostrarCristalesFuria()
+	if enFuria then
+		cueva:SetAttribute("TiempoFuriaRestante", ConstantesCombate.DURACION_FURIA_SEGUNDOS)
+		inicioAtaque = reloj()
+		hasta = inicioAtaque + ConstantesCombate.DURACION_INTRO_FURIA
+		pulsoIntroPendiente = true
+		cambiarEstado("Presentacion")
+		cambiarFase("PresentacionFuria", "Furia de Cristal", "")
+		remoto:FireClient(quien, "IntroduccionFuria", guardian, inicioAtaque, ConstantesCombate.DURACION_INTRO_FURIA, nucleo)
+	elseif not quien:GetAttribute("VioIntroduccionGeoda") and not revancha then
 		quien:SetAttribute("VioIntroduccionGeoda", true)
 		inicioAtaque = reloj()
 		hasta = inicioAtaque + DURACION_INTRO
@@ -527,11 +739,51 @@ local function comenzar(quien)
 		entrarEnCombate()
 	end
 end
+local function comenzar(quien)
+	if not puedeUsar(quien, reto) or resolviendoFuria or fase == "Combate" or fase == "Presentacion"
+		or fase == "PresentacionFuria" or fase == "Gana" or revelacion then
+		return
+	end
+	local _, h = avatar(quien)
+	prepararCombate(quien, h)
+end
 reto.Triggered:Connect(comenzar)
+
+local avisosFuria = {
+	MonedasInsuficientes = "Te faltan monedas para desafiar a Furia de Cristal.",
+	FaltaPedernal = "Rescata a Pedernal antes de desafiar a Furia de Cristal.",
+	FuriaYaDerrotada = "Ya derrotaste a Furia de Cristal.",
+}
+
+local function comenzarFuria(quien)
+	if not puedeUsar(quien, retoFuria) or enFuria or resolviendoFuria or revelacion
+		or quien:GetAttribute("Pedernal") ~= true or quien:GetAttribute("FuriaDerrotada") == true then return end
+	local _, h = avatar(quien)
+	local personaje = personajeDelTurno
+	resolviendoFuria = true
+	retoFuria.Enabled = false
+	local ok, motivo, intento = cobrarFuria:Invoke(quien)
+	if jugador ~= quien or personajeDelTurno ~= personaje then return end
+	if h.Health <= 0 or quien.Character ~= personaje then
+		if ok and h.Health <= 0 and quien.Parent == Players then
+			registrarMuerteFuria:Invoke(quien, intento)
+		end
+		liberar(quien)
+		return
+	end
+	resolviendoFuria = false
+	if not ok then
+		actualizarRetoFuria(quien)
+		remoto:FireClient(quien, "AvisoFuria", avisosFuria[motivo] or "No pude confirmar la entrada. Inténtalo de nuevo.")
+		return
+	end
+	enFuria, intentoFuria = true, intento
+	prepararCombate(quien, h)
+end
 
 local function recuperar(duracion)
 	quitarAviso()
-	cambiarEstado("Recupera")
+	cambiarEstado("Recupera", duracion)
 	visual:pose("Recupera", 0)
 	hasta = reloj() + duracion
 end
@@ -553,29 +805,77 @@ local function avisar(destino, tiempo)
 	orientar()
 	inicioAtaque = tiempo
 	local base = Vector3.new(posicion.X, PISO, posicion.Z)
+	visual:pulsarAura(tiempo)
+	AmbienteSonoro.atenuarMusica(remoto, jugador)
 	if proximo == "Embestida" then
 		proximo = "Barrido"
 		distanciaEmbestida = 23
-		local centro = base + direccion * (distanciaEmbestida / 2)
-		aviso = parte(efectos, "LineaDeEmbestida", Vector3.new(1.1, 0.10, distanciaEmbestida),
-			CFrame.lookAt(centro, centro + direccion), CORAL)
-		cambiarEstado("Aviso")
-		aviso.Transparency = 0.38
+		segundaEmbestida = false
+		if enFuria then cueva:SetAttribute("SegundaEmbestida", false) end
+		aviso = visual:carril(base, direccion, distanciaEmbestida, RADIO_EMBESTIDA * 2, PREPARAR_CARGA)
+		cambiarEstado("Aviso", PREPARAR_CARGA)
 		informacion("¡Embestida!", "Lleva su carga a la columna dorada o llama a Cometa.")
 		hasta = tiempo + PREPARAR_CARGA
 	else
 		proximo = "Embestida"
-		cambiarEstado("PrepararBarrido")
+		aviso = visual:sectorBarrido(PISO, RADIO_BARRIDO, PREPARAR_BARRIDO)
+		cambiarEstado("PrepararBarrido", PREPARAR_BARRIDO)
 		informacion("¡Barrido de cristal!", "Mira el puño violeta. Salta sobre la hoja o rodea al guardián.")
 		hasta = tiempo + PREPARAR_BARRIDO
 	end
 end
 
 local function limitarArena(p)
-	return Vector3.new(math.clamp(p.X, 288.5, 346), p.Y, math.clamp(p.Z, -23.6, 23.6))
+	return Vector3.new(math.clamp(p.X, 288.5, 346), p.Y, math.clamp(p.Z, -103.6, -56.4))
+end
+
+local function terminarPorTiempo(quien)
+	local personaje = personajeDelTurno
+	limpiarConsumibles(quien)
+	Baston.quitar(personaje)
+	quitarAviso()
+	quitarProyectil()
+	cambiarEstado("Recupera")
+	visual:pose("Recupera", 1)
+	guardian:PivotTo(CFrame.lookAt(posicion, posicion + direccion) * CFrame.new(0, -1.65, 0) * CFrame.Angles(math.rad(-31), 0, 0))
+	explosion(posicion, CORAL, 8.2, 0.62)
+	cambiarFase("FuriaAgotada", "Se agotó el tiempo", "El Guardián agotó su furia. Vuelve a intentarlo.")
+	task.delay(0.82, function()
+		if jugador ~= quien or personajeDelTurno ~= personaje or fase ~= "FuriaAgotada" then return end
+		moverA(quien, cueva.Entrada.CFrame)
+		restablecerArena()
+		actualizarProgreso(quien)
+		reto.Enabled, volver.Enabled = true, true
+		actualizarRetoFuria(quien)
+		descubrir.Enabled = tienePedernal and not quien:GetAttribute("MiradorGeoda")
+		if quien:GetAttribute("LenteGeoda") then
+			retornoLente.Transparency, salidaLente.Enabled = 0.1, true
+		end
+		cambiarFase("Inicio", "Se agotó el tiempo", "Volviste a la entrada. Puedes desafiar a Furia de Cristal otra vez.")
+	end)
+end
+
+local function danarJugador(h, dano)
+	if dano <= 0 then return end
+	local receptor, antes = jugador, h.Health
+	h:TakeDamage(dano)
+	if receptor and receptor.Parent == Players and h.Health < antes then
+		remoto:FireClient(receptor, "ImpactoGuardian")
+	end
 end
 
 local function jugarCombate(root, h, dt, tiempo)
+	visual:actualizarAura(tiempo)
+	if enFuria then
+		local restante = math.max(0, math.ceil(finFuria - tiempo))
+		if cueva:GetAttribute("TiempoFuriaRestante") ~= restante then
+			cueva:SetAttribute("TiempoFuriaRestante", restante)
+		end
+		if restante <= 0 then
+			terminarPorTiempo(jugador)
+			return
+		end
+	end
 	if estado == "Acecha" then
 		local d = plano(root.Position - posicion)
 		local alcance = if proximo == "Embestida" then 18.5 else 11.2
@@ -583,7 +883,7 @@ local function jugarCombate(root, h, dt, tiempo)
 			avisar(root.Position, tiempo)
 		elseif d.Magnitude > 0.1 then
 			direccion = d.Unit
-			posicion = limitarArena(posicion + direccion * math.min(d.Magnitude, 10.8 * dt))
+			posicion = limitarArena(posicion + direccion * math.min(d.Magnitude, (if enFuria then ConstantesCombate.VELOCIDAD_GUARDIAN_FURIA else 10.8) * dt))
 			orientar()
 		end
 	elseif estado == "Aviso" then
@@ -591,7 +891,7 @@ local function jugarCombate(root, h, dt, tiempo)
 		if tiempo >= hasta then
 			quitarAviso()
 			golpeo = false
-			cambiarEstado("Embestida")
+			cambiarEstado("Embestida", distanciaEmbestida / (if enFuria then 45 else 36))
 			visual:pose("Embestida", 1)
 		end
 	elseif estado == "SigueACometa" then
@@ -604,7 +904,8 @@ local function jugarCombate(root, h, dt, tiempo)
 	elseif estado == "PrepararBarrido" then
 		visual:pose(estado, math.clamp((tiempo - inicioAtaque) / PREPARAR_BARRIDO, 0, 1))
 		if tiempo >= hasta then
-			cambiarEstado("Barrido")
+			visual:encenderSector(aviso)
+			cambiarEstado("Barrido", DURACION_BARRIDO)
 			inicioAtaque, progresoBarrido, golpeo = tiempo, 0, false
 		end
 	elseif estado == "Barrido" then
@@ -614,25 +915,42 @@ local function jugarCombate(root, h, dt, tiempo)
 		local base = guardian:GetPivot()
 		local angulo = math.deg(math.atan2(lado:Dot(base.RightVector), lado:Dot(base.LookVector)))
 		-- Recorrer todo el sector desde el último paso evita saltarse al avatar entre cuadros.
-		local dentroDelArco = angulo >= visual.inicioBarrido - visual.recorridoBarrido * progreso - 10
-			and angulo <= visual.inicioBarrido - visual.recorridoBarrido * progresoBarrido + 10
+		local dentroDelArco = angulo >= visual.inicioBarrido - visual.recorridoBarrido * progreso - visual.margenBarrido
+			and angulo <= visual.inicioBarrido - visual.recorridoBarrido * progresoBarrido + visual.margenBarrido
 		local pies = root.Position.Y - h.HipHeight - root.Size.Y * 0.5
 		if h.RigType == Enum.HumanoidRigType.R6 then
 			local pierna = root.Parent:FindFirstChild("Left Leg")
 			pies -= if pierna then pierna.Size.Y else 2
 		end
-		if not golpeo and lado.Magnitude < 11.35 and dentroDelArco and pies < PISO + 2.3 then
+		if not golpeo and lado.Magnitude < RADIO_BARRIDO and dentroDelArco and pies < PISO + 2.3 then
 			golpeo = true
 			if tiempo >= escudoHasta then
-				h:TakeDamage(24)
+				local dano = if enFuria then ConstantesCombate.DANO_GUARDIAN_FURIA_BARRIDO else 24
+				if jugador:GetAttribute("BonusPocionActivo") then
+					DanoEvitadoAcumulado += ConstantesCombate.ABSORCION_POCION
+					if DanoEvitadoAcumulado + 1e-9 >= UMBRAL_ABSORCION_POCION then
+						DanoEvitadoAcumulado = 0
+						dano = 0
+					end
+				end
+				danarJugador(h, dano)
 			else
 				VientoVisual.impacto(root.Position, root.Position - posicion, "Bloqueo", efectos)
 			end
 		end
 		progresoBarrido = progreso
 		if progreso >= 1 then recuperar(1.12) end
+	elseif estado == "PrepararDobleEmbestida" then
+		local progreso = math.clamp((tiempo - inicioAtaque) / ConstantesCombate.LECTURA_DOBLE_EMBESTIDA, 0, 1)
+		visual:girarSegunda(posicion, frenteSegunda, direccion, progreso)
+		visual:pose("Aviso", progreso)
+		if tiempo >= hasta then
+			orientar()
+			cambiarEstado("Embestida", distanciaEmbestida / (if enFuria then 45 else 36))
+			visual:pose("Embestida", 1)
+		end
 	elseif estado == "Embestida" then
-		local avance = math.min(distanciaEmbestida, 36 * dt)
+		local avance = math.min(distanciaEmbestida, (if enFuria then 45 else 36) * dt)
 		posicion = limitarArena(posicion + direccion * avance)
 		distanciaEmbestida -= avance
 		orientar()
@@ -642,7 +960,7 @@ local function jugarCombate(root, h, dt, tiempo)
 			visual:mostrarColumna(false)
 			mostrarPuntoDebil("¡La columna quebró su guardia!")
 			return
-		elseif not hazana and plano(posicion - puntoAlto).Magnitude < 4.9 then
+		elseif not enFuria and not hazana and plano(posicion - puntoAlto).Magnitude < 4.9 then
 			hazana = true
 			cueva:SetAttribute("Hazana", true)
 			mostrar(cristalPartes, false)
@@ -650,12 +968,36 @@ local function jugarCombate(root, h, dt, tiempo)
 			mostrarPuntoDebil("¡Hazaña del cristal alto!")
 			return
 		end
-		if not golpeo and root.Position.Y < 27 and plano(root.Position - posicion).Magnitude < 3.9 then
+		if not golpeo and root.Position.Y < 27 and plano(root.Position - posicion).Magnitude < RADIO_EMBESTIDA then
 			golpeo = true
-			h:TakeDamage(34)
+			local dano = if enFuria then ConstantesCombate.DANO_GUARDIAN_FURIA_EMBESTIDA else 34
+			if jugador:GetAttribute("BonusPocionActivo") then
+				DanoEvitadoAcumulado += ConstantesCombate.ABSORCION_POCION
+				if DanoEvitadoAcumulado + 1e-9 >= UMBRAL_ABSORCION_POCION then
+					DanoEvitadoAcumulado = 0
+					dano = 0
+				end
+			end
+			danarJugador(h, dano)
 		end
 		if distanciaEmbestida <= 0 then
-			recuperar(1.14)
+			if enFuria and not golpeo and not segundaEmbestida then
+				frenteSegunda = direccion
+				local delta = plano(root.Position - posicion)
+				if delta.Magnitude > 0.1 then direccion = delta.Unit end
+				segundaEmbestida = true
+				cueva:SetAttribute("SegundaEmbestida", true)
+				distanciaEmbestida = ConstantesCombate.DOBLE_EMBESTIDA_AVANCE
+				inicioAtaque, hasta = tiempo, tiempo + ConstantesCombate.LECTURA_DOBLE_EMBESTIDA
+				visual:pulsarAura(tiempo)
+				AmbienteSonoro.atenuarMusica(remoto, jugador)
+				visual:avisarSegunda(Vector3.new(posicion.X, PISO + .2, posicion.Z))
+				cambiarEstado("PrepararDobleEmbestida", ConstantesCombate.LECTURA_DOBLE_EMBESTIDA)
+				visual:pose("Aviso", 0)
+			else
+				if enFuria then cueva:SetAttribute("SegundaEmbestida", false) end
+				recuperar(1.14)
+			end
 		end
 	elseif estado == "Expuesto" and tiempo >= hasta then
 		recuperar(0.82)
@@ -667,10 +1009,15 @@ local function jugarCombate(root, h, dt, tiempo)
 end
 
 local function ganar()
+	limpiarConsumibles(jugador)
 	Baston.quitar(jugador and jugador.Character)
 	quitarAviso()
 	cambiarEstado("Recupera")
 	guardian:PivotTo(CFrame.lookAt(posicion, posicion + direccion) * CFrame.Angles(math.rad(-22), 0, 0))
+	if enFuria then
+		cambiarFase("FuriaVictoria", "¡Furia de Cristal vencida!", "Confirmando tu recompensa…")
+		return
+	end
 	local muestraLente = revancha and not jugador:GetAttribute("LenteGeoda")
 	abrir.ActionText = if muestraLente then "Recoger lente" elseif revancha then "Canalizar geoda" else "Abrir geoda"
 	if muestraLente then
@@ -683,8 +1030,48 @@ local function ganar()
 		else "El tesoro está a salvo. Acércate a la geoda.")
 end
 
+local function guardarVictoriaFuria(quien)
+	if resolviendoFuria or not intentoFuria then return end
+	local intento = intentoFuria
+	resolviendoFuria = true
+	retoFuria.Enabled = false
+	local ok
+	for _ = 1, 3 do
+		local motivo
+		ok, motivo = recompensarFuria:Invoke(quien, intento)
+		if ok or (motivo ~= "Comprando" and motivo ~= "GuardadoNoDisponible") then break end
+		task.wait(.3)
+	end
+	if jugador ~= quien or intento ~= intentoFuria then return end
+	resolviendoFuria = false
+	if ok then
+		intentoFuria = nil
+		informacion("¡Furia de Cristal vencida!", "+100 EXP · +60 monedas · Bastón de Furia desbloqueado.")
+		descubrir.Enabled = tienePedernal and not quien:GetAttribute("MiradorGeoda")
+		if quien:GetAttribute("LenteGeoda") then
+			retornoLente.Transparency, salidaLente.Enabled = 0.1, true
+		end
+	else
+		retoFuria.ActionText = "Confirmar recompensa"
+		retoFuria.Enabled = true
+		informacion("¡Furia de Cristal vencida!", "Usa el tótem para volver a confirmar el premio.")
+	end
+end
+
+retoFuria.Triggered:Connect(function(quien)
+	if fase == "FuriaVictoria" and puedeUsar(quien, retoFuria) then
+		guardarVictoriaFuria(quien)
+	else
+		comenzarFuria(quien)
+	end
+end)
+
 local function golpearGuardian(quien, root)
 	if jugador ~= quien or personajeDelTurno ~= root.Parent or fase ~= "Combate" or not quien:GetAttribute("EnCueva") then return end
+	if enFuria and reloj() >= finFuria then
+		terminarPorTiempo(quien)
+		return
+	end
 	local lado = plano(root.Position - posicion)
 	local acertado = estado == "Expuesto" and Baston.enArco(root, cristal.Position, 8)
 		and (lado.Magnitude <= 0.1 or direccion:Dot(lado.Unit) <= 0.35)
@@ -696,15 +1083,32 @@ local function golpearGuardian(quien, root)
 		end
 		return
 	end
-	Baston.impacto(cristal.Position,"Cristal",efectos)
-	vida -= 1
+	local impacto = if enFuria and vida <= ConstantesCombate.DANO_BASE_JUGADOR then reflejo.Position else cristal.Position
+	Baston.impacto(impacto,"Cristal",efectos)
+	local multiplicador = if quien:GetAttribute("BonusPocionActivo") then ConstantesCombate.MULTIPLICADOR_POCION else 1.0
+	local fuerzaNivel = quien:GetAttribute("FuerzaNivel") or 0
+	local esCrit = math.random() < (fuerzaNivel * ConstantesCombate.BONO_FUERZA_CRIT_POR_NIVEL)
+	local dano = ConstantesCombate.DANO_BASE_JUGADOR * multiplicador * (if esCrit then ConstantesCombate.CRIT_MULTIPLICADOR else 1.0)
+	if esCrit then
+		informacion("¡CRÍTICO!", "Golpe crítico ×2 de daño.")
+	end
+	vida = math.max(0, vida - dano)
 	cueva:SetAttribute("VidaGuardian", vida)
-	visual:esquirlas(cristal.Position, ORO)
-	if vida == 0 then
+	if enFuria then
+		local restantes = math.max(0, math.ceil(vida / ConstantesCombate.DANO_BASE_JUGADOR) - 1)
+		for i, veta in ipairs(cristalesFuria) do
+			if i > restantes and veta.Transparency < 1 then visual:esquirlas(veta.Position, CORAL) end
+		end
+		mostrarCristalesFuria()
+	end
+	visual:esquirlas(impacto, if enFuria then CORAL else ORO)
+	if vida <= 0 then
 		ganar()
+		if enFuria then guardarVictoriaFuria(quien) end
 	else
 		recuperar(1.08)
-		informacion("¡Rompiste una capa de armadura!", "Quedan " .. vida .. " golpes al cristal.")
+		local titulo = if enFuria and vida <= ConstantesCombate.DANO_BASE_JUGADOR then "¡Núcleo expuesto!" else "¡Golpe al cristal!"
+		informacion(titulo, ("Quedan %d HP al Guardián."):format(vida))
 	end
 end
 
@@ -729,16 +1133,17 @@ local function orden(root, tiempo)
 end
 
 local function escudo(root, tiempo)
-	if not tienePedernal or fase == "Presentacion" or tiempo < escudoHasta then
+	if not tienePedernal or fase == "Presentacion" or fase == "PresentacionFuria" or tiempo < escudoHasta then
 		return
 	end
+	local multResonancia = 1 + (jugador:GetAttribute("ResonanciaNivel") or 0) * ConstantesCombate.BONO_RESONANCIA_POR_NIVEL
 	if fase == "Combate" then
 		if not revancha or tiempo < proximoEscudo then return end
-		escudoHasta = tiempo + 1.2
+		escudoHasta = tiempo + (1.2 * multResonancia)
 		proximoEscudo = tiempo + ProgresoDatos.RecargaEscudo({MejoraPedernal = jugador:GetAttribute("MejoraPedernal")})
 		jugador:SetAttribute("EscudoCombateListoEn", proximoEscudo)
 	else
-		escudoHasta = tiempo + 3.3
+		escudoHasta = tiempo + (3.3 * multResonancia)
 	end
 	jugador:SetAttribute("EscudoHasta", escudoHasta)
 	if fase == "Salida" then
@@ -753,7 +1158,7 @@ remoto.OnServerEvent:Connect(function(quien, tipo)
 	local root = avatar(quien)
 	if root and (root.Position - cueva.Entrada.Position).Magnitude <= 137 then
 		local t = reloj()
-		if tipo == "OmitirIntroGuardian" and fase == "Presentacion" then
+		if tipo == "OmitirIntroGuardian" and (fase == "Presentacion" or fase == "PresentacionFuria") then
 			entrarEnCombate()
 		elseif tipo == "GolpeBaston" and fase == "Combate" and t >= siguientePulso then
 			siguientePulso = t + .83
@@ -783,6 +1188,7 @@ abrir.Triggered:Connect(function(quien)
 	quien:SetAttribute("Pedernal", true)
 	reto.ActionText = "Jugar revancha"
 	reto.Enabled = true
+	actualizarRetoFuria(quien)
 	descubrir.Enabled = not quien:GetAttribute("MiradorGeoda")
 	if revancha then
 		local nuevaLente = not quien:GetAttribute("LenteGeoda")
@@ -915,7 +1321,7 @@ local function recibir(quien)
 	quien:SetAttribute("EnCueva", false)
 end
 
-cueva:SetAttribute("MaxVidaGuardian", MAX_VIDA)
+cueva:SetAttribute("MaxVidaGuardian", VIDA_INICIAL)
 cueva:SetAttribute("TitularExpedicion", nil)
 restablecerArena()
 Players.PlayerAdded:Connect(recibir)
@@ -925,23 +1331,34 @@ for _, conectado in Players:GetPlayers() do recibir(conectado) end
 while true do
 	local dt = math.min(task.wait(0.055), 0.115)
 	local titular = jugador
-	if not titular then continue end
+	if not titular or resolviendoFuria then continue end
 	local root, h = avatar(titular)
 	if not root or titular.Character ~= personajeDelTurno or not titular:GetAttribute("EnCueva") then
-		liberar(titular)
+		local humanoideAnterior = personajeDelTurno and personajeDelTurno:FindFirstChildOfClass("Humanoid")
+		if humanoideAnterior and humanoideAnterior.Health <= 0 then
+			task.spawn(registrarDerrota, titular, personajeDelTurno)
+		else
+			liberar(titular)
+		end
 		continue
 	end
 	local t = reloj()
 	animarGeoda(t)
 	seguirMolino.ActionText = if faltaRelevo(titular) then "Ir al relevo del Farero" else "Seguir al Molino"
-	seguirMolino.Enabled = not descubrir.Enabled and fase ~= "Combate" and fase ~= "Presentacion" and fase ~= "Gana"
+	seguirMolino.Enabled = not descubrir.Enabled and fase ~= "Combate" and fase ~= "Presentacion" and fase ~= "PresentacionFuria"
+		and fase ~= "FuriaAgotada" and fase ~= "Gana"
 		and titular:GetAttribute("MiradorGeoda") == true and tienePedernal
 	if tienePedernal then mostrarEscudo(root, t) end
-	if fase == "Presentacion" then
+	if fase == "Presentacion" or fase == "PresentacionFuria" then
 		if t >= hasta then
 			entrarEnCombate()
 		else
-			local progreso = math.clamp((t - inicioAtaque) / DURACION_INTRO, 0, 1)
+			local duracion = if enFuria then ConstantesCombate.DURACION_INTRO_FURIA else DURACION_INTRO
+			local progreso = math.clamp((t - inicioAtaque) / duracion, 0, 1)
+			if enFuria and pulsoIntroPendiente and progreso >= 0.54 then
+				pulsoIntroPendiente = false
+				explosion(posicion, CORAL, 10.2, 0.59)
+			end
 			local agachado = (1 - math.min(progreso / 0.65, 1)) ^ 2
 			local golpe = math.max(0, 1 - math.abs(progreso - 0.68) / 0.12)
 			local cuerpo = CFrame.lookAt(posicion, posicion + direccion) * CFrame.new(0, -1.35 * agachado - golpe * 0.54, 0)

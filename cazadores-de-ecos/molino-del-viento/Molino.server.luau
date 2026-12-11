@@ -64,6 +64,7 @@ end
 
 local fase = "Fuera"
 local jugador
+local conexionesPersonaje = {}
 local enEspera = {}
 local finalistas = {}
 local ordenLlegada = 0
@@ -456,7 +457,7 @@ local function registrar(nuevo)
 	nuevo:SetAttribute("FuerzaChispa", 1)
 	nuevo:SetAttribute("EscudoMolinoHasta", 0)
 	nuevo:SetAttribute("EscudoMolinoListoEn", 0)
-	nuevo.CharacterRemoving:Connect(function()
+	conexionesPersonaje[nuevo] = nuevo.CharacterRemoving:Connect(function()
 		restaurarPlaza(nuevo)
 	end)
 end
@@ -494,6 +495,11 @@ salir.Enabled = true
 salir.ActionText = "Salir del molino"
 Players.PlayerAdded:Connect(registrar)
 Players.PlayerRemoving:Connect(function(p)
+	local conexion = conexionesPersonaje[p]
+	if conexion then
+		conexion:Disconnect()
+		conexionesPersonaje[p] = nil
+	end
 	restaurarPlaza(p)
 	companeros:retirar(p)
 end)

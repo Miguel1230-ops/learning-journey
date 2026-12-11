@@ -1,13 +1,23 @@
+-- S4.5 v1
+-- S5-0 v1
 -- Una sola página viva por jugador. El álbum lee los descubrimientos del perfil.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UI = require(ReplicatedStorage:WaitForChild("BitacoraUI"))
+local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
+local GestorConexiones = require(ReplicatedStorage:WaitForChild("GestorConexiones"))
 local Ecodex = {}
 
-local tinta = Color3.fromRGB(17, 39, 53)
-local papel = Color3.fromRGB(242, 235, 218)
-local lapiz = Color3.fromRGB(68, 81, 83)
-local trazo = Color3.fromRGB(162, 158, 134)
-local oro = Color3.fromRGB(233, 185, 111)
+-- S5-1 v1
+local tema = UI.tema
+local tinta = tema.tinta
+local fondoBitacora = tema.noche
+local papel = tema.papel
+local lapiz = tema.suave
+local trazo = tema.borde
+local menta = tema.menta
+local silueta = Color3.fromRGB(104, 138, 151)
+local oro = tema.oro
 
 local ecos = {
 	{ nombre = "Cometa", isla = "Isla del Viento", zona = "Viento", icono = "Viento",
@@ -79,7 +89,7 @@ local function ilustrar(visor, original, descubierto)
 			-- El Eco del nido se oculta cuando ya hay otro guardián en la isla.
 			if original.Name == "Cometa" and pieza.Transparency == 1 then pieza.Transparency = 0 end
 			if not descubierto then
-				pieza.Color = tinta
+				pieza.Color = silueta
 				pieza.Material = Enum.Material.SmoothPlastic
 				pieza.Reflectance = 0
 				if pieza:IsA("MeshPart") then pieza.TextureID = "" end
@@ -112,15 +122,21 @@ end
 
 function Ecodex.crear(area, jugador)
 	local seleccion = 1
-	local pagina = marco(area, "Pagina", UDim2.fromOffset(0, 0), papel)
-	dibujar("UICorner", pagina, {CornerRadius = UDim.new(0, 7)})
-	local navegacion = marco(pagina, "Islas", UDim2.fromOffset(0, 0), tinta)
+	local conexiones = GestorConexiones.nuevo()
+	local pagina = marco(area, "Pagina", UDim2.fromOffset(0, 0), fondoBitacora)
+	dibujar("UICorner", pagina, {CornerRadius = UDim.new(0, 12)})
+	dibujar("UIStroke", pagina, {Color = trazo, Transparency = .22})
+	local navegacion = marco(pagina, "Islas", UDim2.fromOffset(0, 0), fondoBitacora)
 	local botones = {}
 	local insignias = {}
+	local acentos = {}
 	for i, eco in ecos do
 		local b = dibujar("TextButton", navegacion, {Name = eco.nombre, Size = UDim2.new(.25, -2, 1, 0),
 			Position = UDim2.new((i-1)*.25, 1, 0, 0), BorderSizePixel = 0, Text = eco.zona,
-			TextSize = 13, Font = Enum.Font.GothamBold, TextColor3 = papel, Selectable = true})
+			TextSize = 13, Font = tema.negrita, TextColor3 = papel, Selectable = true,
+			AutoButtonColor = false})
+		dibujar("UICorner", b, {CornerRadius = UDim.new(0, 7)})
+		acentos[i] = dibujar("UIStroke", b, {Color = eco.tono, Transparency = .9, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
 		botones[i] = b
 		local insignia = marco(b, "Insignia", UDim2.fromOffset(25,25), tinta)
 		insignia.Position = UDim2.new(0,6,.5,-12)
@@ -128,46 +144,57 @@ function Ecodex.crear(area, jugador)
 		UI.icono(insignia, eco.icono, 17, eco.tono, UDim2.fromOffset(4,4))
 		insignias[i] = insignia
 	end
-	local mapa = marco(pagina, "Lamina", UDim2.fromOffset(0, 0), papel)
+	local mapa = marco(pagina, "Lamina", UDim2.fromOffset(0, 0), tinta)
 	mapa.ClipsDescendants = true
-	local gradiente = dibujar("UIGradient", mapa, {Rotation = -65})
-	for _, medida in {75, 121, 169} do
-		local circulo = marco(mapa, "RosaDeLosVientos", UDim2.fromOffset(medida, medida), tinta)
-		circulo.AnchorPoint = Vector2.new(.5, .5)
-		circulo.Position = UDim2.fromScale(.5, .5)
-		circulo.BackgroundTransparency = 1
-		dibujar("UICorner", circulo, {CornerRadius = UDim.new(.5, 0)})
-		dibujar("UIStroke", circulo, {Thickness = 1, Transparency = .73, Color = tinta})
-	end
+	dibujar("UICorner", mapa, {CornerRadius = UDim.new(0, 10)})
+	local filo = dibujar("UIStroke", mapa, {Color = oro, Transparency = .38, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+	local gradiente = dibujar("UIGradient", mapa, {Rotation = -55})
+	local carta = dibujar("ImageLabel", mapa, {
+		Name = "CartaNautica", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+		Image = tema.cartaNautica, ScaleType = Enum.ScaleType.Fit,
+		ImageTransparency = .1,
+	})
+	dibujar("UICorner", carta, {CornerRadius = UDim.new(0, 10)})
+	dibujar("UIGradient", carta, {
+		Rotation = 90,
+		Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, .1), NumberSequenceKeypoint.new(.5, 0), NumberSequenceKeypoint.new(1, .3)}),
+	})
 	local visor = dibujar("ViewportFrame", mapa, {Name = "Retrato", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-		Ambient = Color3.fromRGB(181, 194, 201), LightColor = Color3.fromRGB(255, 245, 224),
+		ZIndex = 2, Ambient = Color3.fromRGB(181, 194, 201), LightColor = Color3.fromRGB(255, 245, 224),
 		LightDirection = Vector3.new(.45, -1, -.5)})
-	local sello = UI.icono(mapa, "Eco", 46, tinta)
+	local sello = UI.icono(mapa, "Eco", 46, menta)
+	sello.ZIndex = 3
 	sello.AnchorPoint = Vector2.new(.5, .5)
 	sello.Position = UDim2.fromScale(.5, .5)
-	local origen = texto(pagina, "Isla", Enum.Font.GothamBold, 12, lapiz)
-	local nombre = texto(pagina, "Nombre", Enum.Font.Bodoni, 29, tinta)
-	local habilidad = texto(pagina, "Descubrimiento", Enum.Font.GothamMedium, 14, tinta)
+	local origen = texto(pagina, "Isla", tema.negrita, 12, menta)
+	local nombre = texto(pagina, "Nombre", tema.titulo, 29, papel)
+	local habilidad = texto(pagina, "Descubrimiento", tema.lectura, 14, papel)
 	local regla = marco(pagina, "Separador", UDim2.fromOffset(0, 1), trazo)
-	local variante = texto(pagina, "Variante", Enum.Font.GothamBold, 13, tinta)
-	local pista = texto(pagina, "Pista", Enum.Font.GothamMedium, 13, lapiz)
-	local reliquia = texto(pagina, "LenteGeoda", Enum.Font.GothamBold, 12, lapiz)
+	local variante = texto(pagina, "Variante", tema.negrita, 13, oro)
+	local pista = texto(pagina, "Pista", tema.lectura, 13, lapiz)
+	local reliquia = texto(pagina, "LenteGeoda", tema.negrita, 12, lapiz)
 	local actual, vista, ultimaMutacion, ilustrada
+	local fichaAnterior, cambioDeFicha
 
 	local function adaptar()
+		if not pagina.Parent then return end
 		local ancho = math.max(200, area.AbsoluteSize.X - 14)
 		local horizontal = ancho >= 510
 		local apaisado = horizontal and area.AbsoluteSize.Y < 285
 		local margen = if horizontal then 20 else 14
 		local anchoMapa = if horizontal then math.floor(ancho * .43) else ancho - margen * 2
-		local altoMapa = if apaisado then math.clamp(area.AbsoluteSize.Y - 63, 85, 216) elseif horizontal then 216 else 119
+		local altoMapa = if apaisado then math.clamp(area.AbsoluteSize.Y - 63, 104, 216) elseif horizontal then 216 else 136
+		nombre.TextSize = if ancho < 320 then 24 else 29
 		local x = if horizontal then margen + anchoMapa + 20 else margen
 		local y = if horizontal then 62 else 57 + altoMapa + 9
 		local textoAncho = ancho - x - margen
 		local altoPagina = math.max(64 + altoMapa, y + 239 + (if reliquia.Visible then 24 else 0))
 		pagina.Size = UDim2.fromOffset(ancho, altoPagina)
-		caja(navegacion, 0, 0, ancho, 44)
-		for _, insignia in insignias do insignia.Visible = ancho >= 580 end
+		caja(navegacion, 8, 5, ancho - 16, 42)
+		for i, insignia in insignias do
+			insignia.Visible = ancho >= 580
+			botones[i].TextSize = if ancho < 320 then 12 else 13
+		end
 		caja(mapa, margen, 57, anchoMapa, altoMapa)
 		if apaisado then
 			caja(origen, x, 51, textoAncho, 18)
@@ -193,10 +220,20 @@ function Ecodex.crear(area, jugador)
 		local disponible = jugador:GetAttribute(eco.nombre) == true
 		local mutada = jugador:GetAttribute(eco.forma) == true
 		for i, b in botones do
-			b.BackgroundColor3 = if i == seleccion then papel else tinta
-			b.TextColor3 = if i == seleccion then tinta else oro
+			b.BackgroundColor3 = if i == seleccion then Color3.fromRGB(37, 69, 77) else tinta
+			b.TextColor3 = if i == seleccion then papel else lapiz
+			acentos[i].Transparency = if i == seleccion then .3 else .85
 		end
-		gradiente.Color = ColorSequence.new(eco.tono, papel)
+		gradiente.Color = ColorSequence.new(tinta:Lerp(eco.tono, .19), fondoBitacora)
+		filo.Color = eco.tono
+		origen.TextColor3 = eco.tono
+		if carta.IsLoaded and fichaAnterior and fichaAnterior ~= seleccion and not GuiService.ReducedMotionEnabled then
+			if cambioDeFicha then cambioDeFicha:Cancel() end
+			carta.ImageTransparency = .55
+			cambioDeFicha = TweenService:Create(carta, TweenInfo.new(.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {ImageTransparency = .1})
+			cambioDeFicha:Play()
+		end
+		fichaAnterior = seleccion
 		origen.Text = eco.isla
 		nombre.Text = if disponible then eco.nombre else "Eco desconocido"
 		habilidad.Text = if disponible then eco.poder else eco.pista
@@ -215,7 +252,7 @@ function Ecodex.crear(area, jugador)
 		sello.Visible = not ilustrada
 	end
 	for i, b in botones do
-		b.Activated:Connect(function()
+		conexiones:conectar(b.Activated, function()
 			seleccion = i
 			area.CanvasPosition = Vector2.zero
 			actualizar()
@@ -223,7 +260,11 @@ function Ecodex.crear(area, jugador)
 		b.NextSelectionLeft = botones[math.max(1, i-1)]
 		b.NextSelectionRight = botones[math.min(#ecos, i+1)]
 	end
-	area:GetPropertyChangedSignal("AbsoluteSize"):Connect(adaptar)
+	conexiones:conectar(area:GetPropertyChangedSignal("AbsoluteSize"), adaptar)
+	pagina.Destroying:Once(function()
+		if cambioDeFicha then cambioDeFicha:Cancel() end
+		conexiones:limpiar()
+	end)
 	local function mostrar(indice)
 		if indice then seleccion = indice end
 		actualizar()

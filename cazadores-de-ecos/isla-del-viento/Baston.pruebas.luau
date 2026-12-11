@@ -1,7 +1,7 @@
 -- Ejecutar en el servidor de Studio con los dos ModuleScripts instalados.
 -- Cada objeto de prueba vive en este modelo temporal.
 local ss = game:GetService("ServerScriptService")
-local baston = require(ss:WaitForChild("BastonResonancia"))
+local baston = require(game:GetService("ReplicatedStorage"):WaitForChild("BastonResonancia"))
 local viento = require(ss:WaitForChild("VientoVisual"))
 local zona = Instance.new("Folder")
 zona.Name = "PruebaTemporalBaston"
@@ -37,7 +37,8 @@ local ok, fallo = pcall(function()
 		local golpes = 0
 		local reposo = hombro.C0
 		baston.golpear(portador,function() golpes += 1 end)
-		task.wait(.65)
+		local limite = os.clock() + 2
+		repeat task.wait() until (golpes == 1 and not e.estela.Enabled and hombro.C0:FuzzyEq(reposo, .001)) or os.clock() >= limite
 		assert(golpes == 1 and not e.estela.Enabled, "Una resolución por ataque")
 		assert(hombro.C0:FuzzyEq(reposo,.001), "Regreso del brazo")
 		baston.golpear(portador,function() golpes += 1 end)

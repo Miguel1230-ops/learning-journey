@@ -9,7 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local pruebas = game:GetService("StudioTestService")
 if not game:GetService("RunService"):IsStudio() then return end
 local caso = pruebas:GetTestArgs()
-if caso ~= "TurnosExpedicionQA" and caso ~= "TurnosFaroQA" and caso ~= "TurnosMolinoQA" and caso ~= "LuceroFormacionQA" and caso ~= "AvisosFaroQA" then return end
+if caso ~= "TurnosExpedicionQA" and caso ~= "TurnosFaroQA" and caso ~= "TurnosMolinoQA" and caso ~= "LuceroFormacionQA" and caso ~= "AvisosFaroQA" and caso ~= "TurnosFaroColaQA" then return end
 
 local etapa = "iniciar"
 local finalizada = false
@@ -287,11 +287,17 @@ local function probarFaro(a, b, isla)
 		-- La prueba colocó el personaje desde el servidor: que también simule la
 		-- caída antes de devolver el mando evita interpolar desde el spawn lejano.
 		raiz:SetNetworkOwner(nil)
+		-- Reafirmar la posición cuando el servidor ya controla la simulación.
+		situar(p, pos)
 		esperar("contacto físico en la losa de " .. p.Name, 6, function()
+			local relativa = losa.CFrame:PointToObjectSpace(raiz.Position)
 			return raiz.Parent:FindFirstChildOfClass("Humanoid").FloorMaterial ~= Enum.Material.Air
-				and math.abs(raiz.Position.Y-losa.Position.Y) < 7
+				and math.abs(relativa.X) < losa.Size.X * .5
+				and math.abs(relativa.Z) < losa.Size.Z * .5
+				and math.abs(relativa.Y) < 7
 		end)
-		raiz:SetNetworkOwnershipAuto()
+		-- Las siguientes aproximaciones de QA se colocan desde el servidor.
+		-- Mantener su control evita que el cliente recupere una posición anterior.
 	end
 	for _, p in {a, b} do p:SetAttribute("Lucero", true) end
 	turno(f, nil)
@@ -311,7 +317,37 @@ local function probarFaro(a, b, isla)
 	assert(f:GetAttribute("TitularExpedicion") == a.UserId and not b:GetAttribute("EnFaro"))
 	assert(not b:GetAttribute("FaroEncendido") and not b:GetAttribute("Prisma"))
 	local anterior = a.Character
-	anterior:FindFirstChildOfClass("Humanoid").Health = 0
+	if caso == "TurnosFaroColaQA" then
+		-- Forzar pérdida temporal de apoyo sin salir de la losa ni prolongar el planeo.
+		local root = assert(personaje(b))
+		local h = root.Parent:FindFirstChildOfClass("Humanoid")
+		local perderEspera = false
+		local cambio = b:GetAttributeChangedSignal("EsperaFaro"):Connect(function()
+			perderEspera = perderEspera or b:GetAttribute("EsperaFaro") ~= true
+		end)
+		root.Anchored = true
+		root.CFrame += Vector3.yAxis * 3
+		b:SetAttribute("PlaneoIslaHasta", 0)
+		esperar("cuadro sin apoyo sobre la losa", 2, function()
+			return h.FloorMaterial == Enum.Material.Air
+		end)
+		task.wait(.25)
+		cambio:Disconnect()
+		assert(not perderEspera and b:GetAttribute("EsperaFaro") == true,
+			"La espera del Faro se perdió dentro de la losa al faltar apoyo")
+		assert(not b:GetAttribute("EnFaro") and f:GetAttribute("TitularExpedicion") == a.UserId)
+		anterior:FindFirstChildOfClass("Humanoid").Health = 0
+		turno(f, nil)
+		assert(b:GetAttribute("EsperaFaro") and not b:GetAttribute("EnFaro"),
+			"El Faro debe reservar el turno sin admitir a quien está en el aire")
+		root.Anchored = false
+		root:SetNetworkOwner(nil)
+		esperar("contacto recuperado sin planear", 4, function() return h.FloorMaterial ~= Enum.Material.Air end)
+		assert(b:GetAttribute("PlaneoIslaHasta") == 0)
+		print("[FaroColaQA] Espera conservada sin apoyo y sin planeo")
+	else
+		anterior:FindFirstChildOfClass("Humanoid").Health = 0
+	end
 	turno(f, b)
 	assert(b:GetAttribute("EnFaro") and not b:GetAttribute("EsperaFaro"))
 	assert(not f:GetAttribute("RastroRevelado") and not f.Girar.Accion.Enabled, "El segundo heredó el espejo")
@@ -367,7 +403,7 @@ local ok, mensaje = xpcall(function()
 	for _, p in pareja do p:SetAttribute("Cometa", true) end
 	local isla = workspace.IslaDelViento
 	if caso == "LuceroFormacionQA" then return probarFormacion(pareja[1],pareja[2],isla) end
-	if caso == "TurnosFaroQA" or caso=="AvisosFaroQA" then return probarFaro(pareja[1], pareja[2], isla) end
+	if caso == "TurnosFaroQA" or caso=="AvisosFaroQA" or caso=="TurnosFaroColaQA" then return probarFaro(pareja[1], pareja[2], isla) end
 	if caso == "TurnosMolinoQA" then return "OK: " .. probarMolino(pareja[1],pareja[2],isla) end
 	probarCueva(pareja[1], pareja[2], isla)
 	return "OK: Cueva ocupada y liberada al morir; " .. probarMolino(pareja[1],pareja[2],isla)
