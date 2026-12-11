@@ -16,13 +16,14 @@ end
 local cfg = {
 	EspEnabled = true,
 	AimEnabled = true,
+	AimOnShoot = true,           -- only redirect when MouseButton1 is pressed
 	IncludeBots = true,
 	ShowName = true,
 	ShowHealth = true,
 	ShowDistance = true,
 	WallCheck = true,
 	TeamCheck = false,           -- off by default: many games use team colors, not Player.Team
-	AimMethod = if mousemoverel then "Mouse" else "Camera", -- "Mouse" (mousemoverel) or "Camera"
+	AimMethod = "Camera",        -- "Camera" (no mouse drift) or "Mouse" (mousemoverel)
 	AimPart = "Head",
 	FovRadius = 150,
 	Smoothing = 0.15,            -- UNCALIBRATED
@@ -294,6 +295,11 @@ local function updateAim(targets)
 		status.reason = "window not focused"
 		return
 	end
+	if cfg.AimOnShoot and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		status.target = "none"
+		status.reason = "waiting for shot (LMB)"
+		return
+	end
 
 	local target, reason = getBestTarget(camera, targets)
 	if not target then
@@ -310,7 +316,11 @@ local function updateAim(targets)
 		mousemoverel((screen.X - vp.X / 2) * factor, (screen.Y - vp.Y / 2) * factor)
 	else
 		local pos = camera.CFrame.Position
-		camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, target.Position), cfg.Smoothing)
+		if cfg.AimOnShoot then
+			camera.CFrame = CFrame.new(pos, target.Position)
+		else
+			camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, target.Position), cfg.Smoothing)
+		end
 	end
 end
 
@@ -403,7 +413,8 @@ local function makeStepper(label: string, getter: () -> number, setter: (number)
 end
 
 makeToggle("ESP", function() return cfg.EspEnabled end, function(v) cfg.EspEnabled = v end)
-makeToggle("Aim (Auto)", function() return cfg.AimEnabled end, function(v) cfg.AimEnabled = v end)
+makeToggle("Aim", function() return cfg.AimEnabled end, function(v) cfg.AimEnabled = v end)
+makeToggle("Aim on Shoot", function() return cfg.AimOnShoot end, function(v) cfg.AimOnShoot = v end)
 makeToggle("Include Bots", function() return cfg.IncludeBots end, function(v) cfg.IncludeBots = v end)
 makeToggle("Wall check", function() return cfg.WallCheck end, function(v) cfg.WallCheck = v end)
 makeToggle("Team check", function() return cfg.TeamCheck end, function(v) cfg.TeamCheck = v end)
