@@ -22,17 +22,17 @@ local cfg = {
 	ShowDistance = true,
 	WallCheck = true,
 	TeamCheck = false,           -- off by default: many games use team colors, not Player.Team
-	AimMethod = "Camera",        -- "Camera" works without mousemoverel; "Mouse" uses mousemoverel
+	AimMethod = "Camera",        -- "Camera" or "Mouse" (mousemoverel)
 	AimPart = "Head",
 	FovRadius = 150,
-	Smoothing = 0.25,            -- UNCALIBRATED
+	Smoothing = 0.15,            -- UNCALIBRATED
 	MouseSensitivity = 0.5,      -- UNCALIBRATED
 	MaxAimDistance = 1500,
 	MaxEspDistance = 2000,
 	EnemyColor = Color3.fromRGB(255, 60, 60),
 	UnloadKey = Enum.KeyCode.End,
-	MenuKey = Enum.KeyCode.RightShift,
-	AltMenuKey = Enum.KeyCode.Insert,
+	MenuKey = Enum.KeyCode.LeftShift,
+	AltMenuKey = Enum.KeyCode.RightShift,
 }
 
 local localPlayer = Players.LocalPlayer
@@ -301,7 +301,8 @@ local function updateAim(targets)
 
 	if cfg.AimMethod == "Mouse" and mousemoverel then
 		local screen = camera:WorldToViewportPoint(target.Position)
-		mousemoverel((screen.X - vp.X / 2) * cfg.MouseSensitivity, (screen.Y - vp.Y / 2) * cfg.MouseSensitivity)
+		local factor = math.clamp(cfg.Smoothing, 0.05, 1)
+		mousemoverel((screen.X - vp.X / 2) * factor, (screen.Y - vp.Y / 2) * factor)
 	else
 		local pos = camera.CFrame.Position
 		camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, target.Position), cfg.Smoothing)
@@ -315,7 +316,7 @@ gui.ResetOnSpawn = false
 gui.Parent = parentGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(260, 360)
+frame.Size = UDim2.fromOffset(260, 384)
 frame.Position = UDim2.fromOffset(20, 120)
 frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 frame.BorderSizePixel = 0
@@ -326,7 +327,7 @@ Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "ESP + Aim  (RShift/Ins: hide)"
+title.Text = "ESP + Aim  (Shift: hide)"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -334,7 +335,7 @@ title.Parent = frame
 
 local list = Instance.new("Frame")
 list.Position = UDim2.fromOffset(10, 36)
-list.Size = UDim2.new(1, -20, 0, 235)
+list.Size = UDim2.new(1, -20, 0, 270)
 list.BackgroundTransparency = 1
 list.Parent = frame
 local layout = Instance.new("UIListLayout", list)
@@ -408,8 +409,8 @@ makeStepper("FOV", function() return cfg.FovRadius end, function(v) cfg.FovRadiu
 makeStepper("Smooth", function() return cfg.Smoothing end, function(v) cfg.Smoothing = math.floor(v * 100 + 0.5) / 100 end, 0.05, 0.05, 1)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Position = UDim2.fromOffset(10, 280)
-statusLabel.Size = UDim2.new(1, -20, 0, 70)
+statusLabel.Position = UDim2.fromOffset(10, 314)
+statusLabel.Size = UDim2.new(1, -20, 0, 60)
 statusLabel.BackgroundTransparency = 1
 statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
 statusLabel.Font = Enum.Font.Gotham
