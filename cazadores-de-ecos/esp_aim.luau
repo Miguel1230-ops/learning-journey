@@ -31,7 +31,8 @@ local cfg = {
 	MaxEspDistance = 2000,
 	EnemyColor = Color3.fromRGB(255, 60, 60),
 	UnloadKey = Enum.KeyCode.End,
-	MenuKey = Enum.KeyCode.Insert,
+	MenuKey = Enum.KeyCode.RightShift,
+	AltMenuKey = Enum.KeyCode.Insert,
 }
 
 local localPlayer = Players.LocalPlayer
@@ -325,7 +326,7 @@ Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, 0, 0, 30)
 title.BackgroundTransparency = 1
-title.Text = "ESP + Aim  (Insert: hide)"
+title.Text = "ESP + Aim  (RShift/Ins: hide)"
 title.TextColor3 = Color3.new(1, 1, 1)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 14
@@ -449,17 +450,20 @@ local function unload()
 end
 env.UniversalEspAimV2 = { Unload = unload, Config = cfg }
 
-table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then return end
-	if input.KeyCode == cfg.MenuKey then frame.Visible = not frame.Visible end
-	if input.KeyCode == cfg.UnloadKey then unload() end
+table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+	if UserInputService:GetFocusedTextBox() then return end
+	if input.KeyCode == cfg.MenuKey or input.KeyCode == cfg.AltMenuKey then
+		frame.Visible = not frame.Visible
+	elseif input.KeyCode == cfg.UnloadKey then
+		unload()
+	end
 end))
 table.insert(connections, Players.PlayerRemoving:Connect(function(player)
 	if player.Character then removeEsp(player.Character) end
 end))
 
--- Last priority runs after the game's camera scripts, so camera writes stick
-RunService:BindToRenderStep("UniversalEspAimV2", Enum.RenderPriority.Last.Value, function()
+-- Run after game camera scripts
+RunService:BindToRenderStep("UniversalEspAimV2", Enum.RenderPriority.Last.Value + 10, function()
 	local ok, err = pcall(function()
 		local targets = collectTargets()
 		updateEsp(targets)
