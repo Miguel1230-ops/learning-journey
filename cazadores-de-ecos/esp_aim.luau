@@ -22,7 +22,7 @@ local cfg = {
 	ShowDistance = true,
 	WallCheck = true,
 	TeamCheck = false,           -- off by default: many games use team colors, not Player.Team
-	AimMethod = "Camera",        -- "Camera" or "Mouse" (mousemoverel)
+	AimMethod = if mousemoverel then "Mouse" else "Camera", -- "Mouse" (mousemoverel) or "Camera"
 	AimPart = "Head",
 	FovRadius = 150,
 	Smoothing = 0.15,            -- UNCALIBRATED
@@ -260,25 +260,30 @@ local function getBestTarget(camera: Camera, targets): (BasePart?, string?)
 	return best, reason
 end
 
-local drawingOk, circle = pcall(function()
-	local c = Drawing.new("Circle")
-	c.Thickness = 1
-	c.NumSides = 64
-	c.Filled = false
-	c.Color = Color3.new(1, 1, 1)
-	return c
-end)
-if drawingOk then fovCircle = circle end
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "UniversalEspAimFov"
+fovGui.IgnoreGuiInset = true
+fovGui.ResetOnSpawn = false
+fovGui.Parent = parentGui
+
+local fovFrame = Instance.new("Frame")
+fovFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+fovFrame.Position = UDim2.fromScale(0.5, 0.5)
+fovFrame.Size = UDim2.fromOffset(cfg.FovRadius * 2, cfg.FovRadius * 2)
+fovFrame.BackgroundTransparency = 1
+fovFrame.Parent = fovGui
+Instance.new("UICorner", fovFrame).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Thickness = 1.5
+fovStroke.Color = Color3.new(1, 1, 1)
+fovStroke.Parent = fovFrame
 
 local function updateAim(targets)
 	local camera = Workspace.CurrentCamera
 	if not camera then return end
 	local vp = camera.ViewportSize
-	if fovCircle then
-		fovCircle.Position = Vector2.new(vp.X / 2, vp.Y / 2)
-		fovCircle.Radius = cfg.FovRadius
-		fovCircle.Visible = cfg.AimEnabled
-	end
+	fovFrame.Size = UDim2.fromOffset(cfg.FovRadius * 2, cfg.FovRadius * 2)
+	fovFrame.Visible = cfg.AimEnabled
 	if not cfg.AimEnabled then
 		status.target = "none"
 		status.reason = "aim off"
@@ -446,6 +451,7 @@ local function unload()
 	table.clear(connections)
 	for char in pairs(espEntries) do removeEsp(char) end
 	if fovCircle then pcall(function() fovCircle:Remove() end) end
+	pcall(function() fovGui:Destroy() end)
 	pcall(function() gui:Destroy() end)
 	env.UniversalEspAimV2 = nil
 end
