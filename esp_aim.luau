@@ -16,18 +16,17 @@ end
 local cfg = {
 	EspEnabled = true,
 	AimEnabled = true,
-	AimOnShoot = true,           -- only redirect when MouseButton1 is pressed
+	AimOnShoot = true,           -- permanent: only redirect when MouseButton1 is pressed
 	ShowFov = true,
-	IncludeBots = true,
-	IgnoreFriends = true,
+	IncludeBots = true,          -- permanent: include NPCs/bots
+	TeamCheck = true,            -- permanent: ignore teammates (friends still targeted)
 	ShowName = true,
 	ShowHealth = true,
 	ShowDistance = true,
 	WallCheck = true,
-	TeamCheck = false,           -- off by default: many games use team colors, not Player.Team
 	HeadshotPercent = 70,        -- 0..100% chance to aim at Head instead of HumanoidRootPart
 	FovRadius = 150,
-	Smoothing = 0.25,            -- used when AimOnShoot is OFF
+	Smoothing = 0.25,
 	MaxAimDistance = 1500,
 	MaxEspDistance = 2000,
 	EnemyColor = Color3.fromRGB(255, 60, 60),
@@ -44,7 +43,6 @@ end
 
 local espEntries: { [Model]: { highlight: Highlight, billboard: BillboardGui, label: TextLabel, char: Model } } = {}
 local trackedBots: { [Model]: boolean } = {}
-local friendCache: { [number]: boolean } = {}
 local connections: { RBXScriptConnection } = {}
 local lockedTarget: Model? = nil
 local lockedPartName: string = "Head"
@@ -83,23 +81,8 @@ local function isFiniteVec(v: Vector3): boolean
 		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
 end
 
-local function isFriend(player: Player): boolean
-	if not cfg.IgnoreFriends then return false end
-	local uid = player.UserId
-	if friendCache[uid] ~= nil then
-		return friendCache[uid]
-	end
-	local ok, res = pcall(function()
-		return localPlayer:IsFriendsWith(uid)
-	end)
-	local val = if ok and res == true then true else false
-	friendCache[uid] = val
-	return val
-end
-
 local function isEnemyPlayer(player: Player): boolean
 	if player == localPlayer then return false end
-	if isFriend(player) then return false end
 	if cfg.TeamCheck and player.Team ~= nil and player.Team == localPlayer.Team then
 		return false
 	end
@@ -378,11 +361,7 @@ local function updateAim(targets)
 	status.reason = "locked (" .. lockedPartName .. ")"
 
 	local pos = camera.CFrame.Position
-	if cfg.AimOnShoot then
-		camera.CFrame = CFrame.new(pos, targetPart.Position)
-	else
-		camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, targetPart.Position), cfg.Smoothing)
-	end
+	camera.CFrame = CFrame.new(pos, targetPart.Position)
 end
 
 -- Interface ------------------------------------------------------------------
@@ -392,7 +371,7 @@ gui.ResetOnSpawn = false
 gui.Parent = parentGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(260, 452)
+frame.Size = UDim2.fromOffset(260, 340)
 frame.Position = UDim2.fromOffset(20, 120)
 frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 frame.BorderSizePixel = 0
@@ -411,7 +390,7 @@ title.Parent = frame
 
 local list = Instance.new("Frame")
 list.Position = UDim2.fromOffset(10, 36)
-list.Size = UDim2.new(1, -20, 0, 340)
+list.Size = UDim2.new(1, -20, 0, 236)
 list.BackgroundTransparency = 1
 list.Parent = frame
 local layout = Instance.new("UIListLayout", list)
@@ -475,19 +454,15 @@ end
 
 makeToggle("ESP", function() return cfg.EspEnabled end, function(v) cfg.EspEnabled = v end)
 makeToggle("Aim", function() return cfg.AimEnabled end, function(v) cfg.AimEnabled = v end)
-makeToggle("Aim on Shoot", function() return cfg.AimOnShoot end, function(v) cfg.AimOnShoot = v end)
 makeToggle("Show FOV", function() return cfg.ShowFov end, function(v) cfg.ShowFov = v end)
-makeToggle("Include Bots", function() return cfg.IncludeBots end, function(v) cfg.IncludeBots = v end)
-makeToggle("Ignore Friends", function() return cfg.IgnoreFriends end, function(v) cfg.IgnoreFriends = v end)
 makeToggle("Wall check", function() return cfg.WallCheck end, function(v) cfg.WallCheck = v end)
-makeToggle("Team check", function() return cfg.TeamCheck end, function(v) cfg.TeamCheck = v end)
 makeStepper("Headshot %", function() return cfg.HeadshotPercent end, function(v) cfg.HeadshotPercent = v end, 10, 0, 100)
 makeStepper("FOV", function() return cfg.FovRadius end, function(v) cfg.FovRadius = v end, 10, 30, 400)
 makeStepper("Smooth", function() return cfg.Smoothing end, function(v) cfg.Smoothing = math.floor(v * 100 + 0.5) / 100 end, 0.05, 0.05, 1)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Position = UDim2.fromOffset(10, 384)
-statusLabel.Size = UDim2.new(1, -20, 0, 60)
+statusLabel.Position = UDim2.fromOffset(10, 276)
+statusLabel.Size = UDim2.new(1, -20, 0, 56)
 statusLabel.BackgroundTransparency = 1
 statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
 statusLabel.Font = Enum.Font.Gotham
@@ -518,6 +493,7 @@ end
 
 -- Lifecycle ------------------------------------------------------------------
 local function unload()
+	pcall(function() RunService:UnbindFromRenderStep("UniversalEspAimV2") end)
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	table.clear(connections)
 	for char in pairs(espEntries) do removeEsp(char) end
@@ -539,9 +515,15 @@ table.insert(connections, UserInputService.InputBegan:Connect(function(input)
 	end
 end))
 table.insert(connections, Players.PlayerRemoving:Connect(function(player)
-	friendCache[player.UserId] = nil
 	if player.Character then removeEsp(player.Character) end
 end))
+
+RunService:BindToRenderStep("UniversalEspAimV2", Enum.RenderPriority.Last.Value + 10, function()
+	if cfg.AimEnabled and cfg.AimOnShoot and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		local targets = collectTargets()
+		updateAim(targets)
+	end
+end)
 
 table.insert(connections, RunService.RenderStepped:Connect(function()
 	local ok, err = pcall(function()
