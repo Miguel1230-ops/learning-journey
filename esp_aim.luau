@@ -17,17 +17,17 @@ local cfg = {
 	EspEnabled = true,
 	AimEnabled = true,
 	AimOnShoot = true,           -- only redirect when MouseButton1 is pressed
+	ShowFov = true,
 	IncludeBots = true,
+	IgnoreFriends = true,
 	ShowName = true,
 	ShowHealth = true,
 	ShowDistance = true,
 	WallCheck = true,
 	TeamCheck = false,           -- off by default: many games use team colors, not Player.Team
-	AimMethod = "Camera",        -- "Camera" (no mouse drift) or "Mouse" (mousemoverel)
-	AimPart = "Head",
+	HeadshotPercent = 70,        -- 0..100% chance to aim at Head instead of HumanoidRootPart
 	FovRadius = 150,
-	Smoothing = 0.15,            -- UNCALIBRATED
-	MouseSensitivity = 0.5,      -- UNCALIBRATED
+	Smoothing = 0.25,            -- used when AimOnShoot is OFF
 	MaxAimDistance = 1500,
 	MaxEspDistance = 2000,
 	EnemyColor = Color3.fromRGB(255, 60, 60),
@@ -44,8 +44,10 @@ end
 
 local espEntries: { [Model]: { highlight: Highlight, billboard: BillboardGui, label: TextLabel, char: Model } } = {}
 local trackedBots: { [Model]: boolean } = {}
+local friendCache: { [number]: boolean } = {}
 local connections: { RBXScriptConnection } = {}
-local fovCircle = nil
+local lockedTarget: Model? = nil
+local lockedPartName: string = "Head"
 local status = { target = "none", reason = "idle" }
 
 local function guiParent()
@@ -81,8 +83,23 @@ local function isFiniteVec(v: Vector3): boolean
 		and math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
 end
 
+local function isFriend(player: Player): boolean
+	if not cfg.IgnoreFriends then return false end
+	local uid = player.UserId
+	if friendCache[uid] ~= nil then
+		return friendCache[uid]
+	end
+	local ok, res = pcall(function()
+		return localPlayer:IsFriendsWith(uid)
+	end)
+	local val = if ok and res == true then true else false
+	friendCache[uid] = val
+	return val
+end
+
 local function isEnemyPlayer(player: Player): boolean
 	if player == localPlayer then return false end
+	if isFriend(player) then return false end
 	if cfg.TeamCheck and player.Team ~= nil and player.Team == localPlayer.Team then
 		return false
 	end
@@ -102,8 +119,10 @@ table.insert(connections, Workspace.DescendantAdded:Connect(registerPotentialBot
 table.insert(connections, Workspace.DescendantRemoving:Connect(function(inst)
 	if inst:IsA("Model") then
 		trackedBots[inst] = nil
+		if lockedTarget == inst then lockedTarget = nil end
 	elseif inst:IsA("Humanoid") and inst.Parent and inst.Parent:IsA("Model") then
 		trackedBots[inst.Parent] = nil
+		if lockedTarget == inst.Parent then lockedTarget = nil end
 	end
 end))
 
@@ -151,7 +170,6 @@ local function createEsp(char: Model, root: BasePart)
 	highlight.OutlineColor = Color3.new(1, 1, 1)
 	highlight.FillTransparency = 0.6
 	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-	-- Parenting Highlight to the character itself ensures rendering across executors
 	highlight.Parent = char
 
 	local billboard = Instance.new("BillboardGui")
@@ -228,18 +246,46 @@ local function hasLineOfSight(camera: Camera, part: BasePart, char: Model): bool
 	return Workspace:Raycast(origin, part.Position - origin, params) == nil
 end
 
-local function getBestTarget(camera: Camera, targets): (BasePart?, string?)
+local function pickAimPart(char: Model, partName: string): BasePart?
+	local p = char:FindFirstChild(partName)
+	if p and p:IsA("BasePart") then return p end
+	return getRoot(char)
+end
+
+local function rollAimPartName(): string
+	if math.random(1, 100) <= cfg.HeadshotPercent then
+		return "Head"
+	end
+	return "HumanoidRootPart"
+end
+
+local function isValidLockedTarget(camera: Camera, char: Model, targets): boolean
+	if not char.Parent or not isAlive(char) then return false end
+	local found = false
+	for _, t in ipairs(targets) do
+		if t.char == char then found = true; break end
+	end
+	if not found then return false end
+	local part = pickAimPart(char, lockedPartName)
+	if not part or not isFiniteVec(part.Position) then return false end
+	if (part.Position - camera.CFrame.Position).Magnitude > cfg.MaxAimDistance then return false end
+	if cfg.WallCheck and not hasLineOfSight(camera, part, char) then return false end
+	return true
+end
+
+local function getBestTarget(camera: Camera, targets): (Model?, BasePart?, string?)
 	local vp = camera.ViewportSize
 	local center = Vector2.new(vp.X / 2, vp.Y / 2)
-	local best: BasePart? = nil
+	local bestChar: Model? = nil
+	local bestPart: BasePart? = nil
 	local bestDist = cfg.FovRadius
 	local reason: string? = "no targets in FOV"
 
 	for _, t in ipairs(targets) do
 		local char = t.char
 		if isAlive(char) then
-			local part = char:FindFirstChild(cfg.AimPart) or getRoot(char)
-			if part and part:IsA("BasePart") and isFiniteVec(part.Position) then
+			local part = pickAimPart(char, "Head")
+			if part and isFiniteVec(part.Position) then
 				local dist3 = (part.Position - camera.CFrame.Position).Magnitude
 				if dist3 <= cfg.MaxAimDistance then
 					local screen, onScreen = camera:WorldToViewportPoint(part.Position)
@@ -249,7 +295,7 @@ local function getBestTarget(camera: Camera, targets): (BasePart?, string?)
 							if cfg.WallCheck and not hasLineOfSight(camera, part, char) then
 								reason = "closest target blocked by wall"
 							else
-								best, bestDist = part, d
+								bestChar, bestPart, bestDist = char, part, d
 								reason = nil
 							end
 						end
@@ -258,7 +304,7 @@ local function getBestTarget(camera: Camera, targets): (BasePart?, string?)
 			end
 		end
 	end
-	return best, reason
+	return bestChar, bestPart, reason
 end
 
 local fovGui = Instance.new("ScreenGui")
@@ -282,45 +328,60 @@ fovStroke.Parent = fovFrame
 local function updateAim(targets)
 	local camera = Workspace.CurrentCamera
 	if not camera then return end
-	local vp = camera.ViewportSize
 	fovFrame.Size = UDim2.fromOffset(cfg.FovRadius * 2, cfg.FovRadius * 2)
-	fovFrame.Visible = cfg.AimEnabled
+	fovFrame.Visible = cfg.AimEnabled and cfg.ShowFov
+
 	if not cfg.AimEnabled then
+		lockedTarget = nil
 		status.target = "none"
 		status.reason = "aim off"
 		return
 	end
 	if not UserInputService.WindowFocused then
+		lockedTarget = nil
 		status.target = "none"
 		status.reason = "window not focused"
 		return
 	end
 	if cfg.AimOnShoot and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		lockedTarget = nil
 		status.target = "none"
 		status.reason = "waiting for shot (LMB)"
 		return
 	end
 
-	local target, reason = getBestTarget(camera, targets)
-	if not target then
+	local targetPart: BasePart? = nil
+	if lockedTarget and isValidLockedTarget(camera, lockedTarget, targets) then
+		targetPart = pickAimPart(lockedTarget, lockedPartName)
+	else
+		lockedTarget = nil
+		local newChar, _, reason = getBestTarget(camera, targets)
+		if newChar then
+			lockedTarget = newChar
+			lockedPartName = rollAimPartName()
+			targetPart = pickAimPart(newChar, lockedPartName)
+		else
+			status.target = "none"
+			status.reason = reason or "no target"
+			return
+		end
+	end
+
+	if not targetPart then
+		lockedTarget = nil
 		status.target = "none"
-		status.reason = reason or "no target"
+		status.reason = "no target part"
 		return
 	end
-	status.target = if target.Parent then target.Parent.Name else "?"
-	status.reason = "aiming"
 
-	if cfg.AimMethod == "Mouse" and mousemoverel then
-		local screen = camera:WorldToViewportPoint(target.Position)
-		local factor = math.clamp(cfg.Smoothing, 0.05, 1)
-		mousemoverel((screen.X - vp.X / 2) * factor, (screen.Y - vp.Y / 2) * factor)
+	status.target = if lockedTarget then lockedTarget.Name else "?"
+	status.reason = "locked (" .. lockedPartName .. ")"
+
+	local pos = camera.CFrame.Position
+	if cfg.AimOnShoot then
+		camera.CFrame = CFrame.new(pos, targetPart.Position)
 	else
-		local pos = camera.CFrame.Position
-		if cfg.AimOnShoot then
-			camera.CFrame = CFrame.new(pos, target.Position)
-		else
-			camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, target.Position), cfg.Smoothing)
-		end
+		camera.CFrame = camera.CFrame:Lerp(CFrame.new(pos, targetPart.Position), cfg.Smoothing)
 	end
 end
 
@@ -331,7 +392,7 @@ gui.ResetOnSpawn = false
 gui.Parent = parentGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(260, 384)
+frame.Size = UDim2.fromOffset(260, 452)
 frame.Position = UDim2.fromOffset(20, 120)
 frame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 frame.BorderSizePixel = 0
@@ -350,7 +411,7 @@ title.Parent = frame
 
 local list = Instance.new("Frame")
 list.Position = UDim2.fromOffset(10, 36)
-list.Size = UDim2.new(1, -20, 0, 270)
+list.Size = UDim2.new(1, -20, 0, 340)
 list.BackgroundTransparency = 1
 list.Parent = frame
 local layout = Instance.new("UIListLayout", list)
@@ -415,17 +476,17 @@ end
 makeToggle("ESP", function() return cfg.EspEnabled end, function(v) cfg.EspEnabled = v end)
 makeToggle("Aim", function() return cfg.AimEnabled end, function(v) cfg.AimEnabled = v end)
 makeToggle("Aim on Shoot", function() return cfg.AimOnShoot end, function(v) cfg.AimOnShoot = v end)
+makeToggle("Show FOV", function() return cfg.ShowFov end, function(v) cfg.ShowFov = v end)
 makeToggle("Include Bots", function() return cfg.IncludeBots end, function(v) cfg.IncludeBots = v end)
+makeToggle("Ignore Friends", function() return cfg.IgnoreFriends end, function(v) cfg.IgnoreFriends = v end)
 makeToggle("Wall check", function() return cfg.WallCheck end, function(v) cfg.WallCheck = v end)
 makeToggle("Team check", function() return cfg.TeamCheck end, function(v) cfg.TeamCheck = v end)
-makeToggle("Mouse aim", function() return cfg.AimMethod == "Mouse" end, function(v)
-	cfg.AimMethod = v and "Mouse" or "Camera"
-end)
+makeStepper("Headshot %", function() return cfg.HeadshotPercent end, function(v) cfg.HeadshotPercent = v end, 10, 0, 100)
 makeStepper("FOV", function() return cfg.FovRadius end, function(v) cfg.FovRadius = v end, 10, 30, 400)
 makeStepper("Smooth", function() return cfg.Smoothing end, function(v) cfg.Smoothing = math.floor(v * 100 + 0.5) / 100 end, 0.05, 0.05, 1)
 
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Position = UDim2.fromOffset(10, 314)
+statusLabel.Position = UDim2.fromOffset(10, 384)
 statusLabel.Size = UDim2.new(1, -20, 0, 60)
 statusLabel.BackgroundTransparency = 1
 statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -457,11 +518,9 @@ end
 
 -- Lifecycle ------------------------------------------------------------------
 local function unload()
-	pcall(function() RunService:UnbindFromRenderStep("UniversalEspAimV2") end)
 	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
 	table.clear(connections)
 	for char in pairs(espEntries) do removeEsp(char) end
-	if fovCircle then pcall(function() fovCircle:Remove() end) end
 	pcall(function() fovGui:Destroy() end)
 	pcall(function() gui:Destroy() end)
 	env.UniversalEspAimV2 = nil
@@ -474,13 +533,16 @@ table.insert(connections, UserInputService.InputBegan:Connect(function(input)
 		frame.Visible = not frame.Visible
 	elseif input.KeyCode == cfg.UnloadKey then
 		unload()
+	elseif cfg.AimEnabled and cfg.AimOnShoot and input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local targets = collectTargets()
+		updateAim(targets)
 	end
 end))
 table.insert(connections, Players.PlayerRemoving:Connect(function(player)
+	friendCache[player.UserId] = nil
 	if player.Character then removeEsp(player.Character) end
 end))
 
--- Run on RenderStepped so camera writes stick after game camera scripts
 table.insert(connections, RunService.RenderStepped:Connect(function()
 	local ok, err = pcall(function()
 		local targets = collectTargets()
@@ -493,4 +555,4 @@ table.insert(connections, RunService.RenderStepped:Connect(function()
 	statusLabel.Text = string.format("Target: %s\nStatus: %s", status.target, status.reason)
 end))
 
-print("[UniversalEspAimV2] loaded. Insert = menu, End = unload, auto-aim active.")
+print("[UniversalEspAimV2] loaded. Shift = menu, End = unload.")
